@@ -77,7 +77,7 @@
   "menukey.label": "Tasto del menu",
   "menukey.default": "Predefinito ({0})",
   "menukey.conflict": "ReShade e OptiScaler userebbero lo stesso tasto ({0}) per aprire il menu: scegli un tasto diverso in «Tasto del menu».",
-  "scan.antiCheat": "Anti-cheat rilevato (EasyAntiCheat/BattlEye): le DLL aggiunte al gioco possono far scattare un ban. HDLSS5 non installa né modifica componenti in questo gioco.",
+  "scan.antiCheat": "Anti-cheat rilevato (EasyAntiCheat/BattlEye): le DLL aggiunte al gioco possono far scattare un ban. L'installazione qui è bloccata.",
   "hdr.desc": "Mod HDR specifica per il gioco, cercata per titolo esatto nel catalogo RenoDX. Si regola dal menu ReShade (Home). Non combinarla con altre conversioni HDR o con l'HDR del motore.",
   "hdr.importLabel": "Importa add-on…",
   "hdr.importFilter": "Add-on RenoDX|renodx-*.addon64",
@@ -426,5 +426,6 @@
   "rdx.err.noImported": "Nessun pacchetto DLSS5 NR importato: usa «Importa DLSS5 NR…» sulla scheda.",
   "rdx.block.feeder12": "Feeder non serve: con DLSS5 NR 12 rimuovilo prima (e anche Lumenite o altri add-on di profondità).",
   "rdx.block.reshade12": "ReShade troppo vecchio: DLSS5 NR 12 richiede ReShade {1} o più recente, qui c'è la {0}. Aggiorna ReShade dalla sua scheda.",
-  "rdx.note12": "Avvia il gioco: il tasto del menu di ReShade (Home) apre il pannello di DLSS5 NR. Funziona anche senza DLSS nativo."
+  "rdx.note12": "Avvia il gioco: il tasto del menu di ReShade (Home) apre il pannello di DLSS5 NR. Funziona anche senza DLSS nativo.",
+  "sum.antiCheatUnlocked": "Anti-cheat · blocco tolto da te"
 }

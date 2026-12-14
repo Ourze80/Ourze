@@ -327,5 +327,13 @@
   "nr.import.error": "Importazione DLSS5 NR",
   "nr.import.done": "{0} importato. Ora è disponibile tra le varianti della scheda.",
   "nr.author": "Pagina dell'autore",
-  "nr.author.tip": "DLSS5 NR 12 si scarica da qui con l'abbonamento all'autore, poi si importa con «Importa DLSS5 NR…»."
+  "nr.author.tip": "DLSS5 NR 12 si scarica da qui con l'abbonamento all'autore, poi si importa con «Importa DLSS5 NR…».",
+  "ac.unlock": "Installa comunque",
+  "ac.unlock.title": "Sbloccare {0}?",
+  "ac.unlock.body": "Questo gioco usa un anti-cheat. Le mod grafiche aggiungono DLL che l'anti-cheat può vedere come manomissione:\n• il gioco può non partire;\n• nel gioco online l'account può essere bannato, anche per sempre.\n\nUsale solo offline o in giocatore singolo. Lo sblocco vale solo per questo gioco e puoi toglierlo quando vuoi.",
+  "ac.unlock.tick": "Ho capito: il rischio di ban è mio",
+  "ac.unlock.go": "Sblocca questo gioco",
+  "ac.unlocked.title": "Anti-cheat: blocco tolto da te",
+  "ac.unlocked.detail": "Rischio di ban nel gioco online. Gioca offline con le mod installate.",
+  "ac.relock": "Rimetti il blocco"
 }

@@ -11,9 +11,17 @@ public sealed class ComponentService(Services services)
     {
         if (ctx.Game.ProtectedReason != null) throw new BlockedException(ctx.Game.ProtectedReason);
         if (!IO.PeFile.IsPe64(ctx.Game.Exe) && !Games.XboxLibrary.IsDeclaredX64(ctx.Game, ctx.Game.Exe)) throw new BlockedException(Tx.Get("svc.notX64"));
-        if (ctx.Scan.AntiCheat != null) throw new BlockedException(ctx.Scan.AntiCheat);
+        if (AntiCheatBlock(ctx) is { } antiCheat) throw new BlockedException(antiCheat);
         GameLauncher.EnsureClosed(ctx.Game);
     }
+
+    /// <summary>The anti-cheat reason that blocks this game, or null: none found, or the user unlocked this game.</summary>
+    public static string? AntiCheatBlock(GameContext ctx) =>
+        ctx.Scan.AntiCheat == null || Unlocked(ctx.Services.Settings, ctx.Game.Id) ? null : ctx.Scan.AntiCheat;
+
+    /// <summary>Read-only lookup (no profile is created): safe from background threads.</summary>
+    public static bool Unlocked(Settings.AppSettings settings, string gameId) =>
+        settings.Profiles.TryGetValue(gameId, out var p) && p.AllowAntiCheat;
 
     public async Task<ChangePlan> PlanInstallAsync(GameContext ctx, IComponent component, IReadOnlyDictionary<string, string> options,
         IProgress<OperationProgress>? progress, CancellationToken cancel)

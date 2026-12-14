@@ -52,4 +52,6 @@ public sealed class GameProfile
     public GraphicsApi? ApiOverride { get; set; }
     /// <summary>Unreal Saved/Config folder chosen by the user when auto-detection is ambiguous.</summary>
     public string? ConfigFolder { get; set; }
+    /// <summary>The user accepted the ban risk for this game: the anti-cheat block is lifted here only.</summary>
+    public bool AllowAntiCheat { get; set; }
 }

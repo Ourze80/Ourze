@@ -75,7 +75,7 @@ public sealed partial class RenoDxHdrComponent : ComponentBase, ILocalImport
                 ?? throw new HdlssException(Tx.Get("hdr.err.noRelease"));
             url = asset.Url; sha = asset.Sha256; published = when;
         }
-        var file = await ctx.Services.Http.DownloadAsync(url, name, sha, 64_000_000, progress, cancel);
+        var file = await ctx.Services.Http.DownloadAsync(url, name, sha, 256_000_000, progress, cancel);
         if (!PeFile.IsPe64(file)) throw new HdlssException(Tx.Get("hdr.err.notX64"));
 
         var plan = ctx.NewPlan(this, $"{mod.Title} · {name}");
