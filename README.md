@@ -55,7 +55,7 @@ The app is not digitally signed, so Windows SmartScreen may ask for confirmation
 
 **Coming from 1.x?** Version 2.0 recognizes installations made with HDLSS5 1.x and can take them over without touching the game files, or restore the originals from the 1.x backups. Version 1.5.1 is still available among the [previous releases](https://github.com/Ourze80/Ourze/releases).
 
-Installation is blocked in games with anti-cheat (EasyAntiCheat, BattlEye). HDLSS5 is an independent project, not affiliated with NVIDIA; components are downloaded from their authors' official repositories and verified.
+Installation is blocked in games with anti-cheat (EasyAntiCheat, BattlEye) unless you unlock that single game yourself, after a warning about the ban risk. HDLSS5 is an independent project, not affiliated with NVIDIA; components are downloaded from their authors' official repositories and verified.
 
 ## For developers
 

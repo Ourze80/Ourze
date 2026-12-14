@@ -34,6 +34,26 @@ public class CompatibilityTests : IDisposable
         return new GameContext(game, _services, gpu ?? GpuInfo.Unknown);
     }
 
+    [Fact]
+    public void AntiCheat_blocks_until_the_game_is_unlocked()
+    {
+        Directory.CreateDirectory(Path.Combine(_f.Game, "EasyAntiCheat"));
+        Assert.NotNull(ComponentService.AntiCheatBlock(Context()));
+
+        _services.Settings.Profile("g1").AllowAntiCheat = true;
+        var ctx = Context();
+        Assert.NotNull(ctx.Scan.AntiCheat);               // still detected, still shown
+        Assert.Null(ComponentService.AntiCheatBlock(ctx));
+
+        _services.Settings.Profile("other").AllowAntiCheat = true;
+        _services.Settings.Profile("g1").AllowAntiCheat = false;
+        Assert.NotNull(ComponentService.AntiCheatBlock(Context()));   // another game's unlock doesn't carry over
+    }
+
+    [Fact]
+    public void AntiCheat_block_is_absent_without_anti_cheat() =>
+        Assert.Null(ComponentService.AntiCheatBlock(Context()));
+
     /// <summary>Smallest file FolderScan recognizes as an x64 OptiScaler proxy.</summary>
     private string FakeOptiScaler()
     {

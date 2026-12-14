@@ -15,6 +15,8 @@ public sealed class NoticeViewModel(string title, string detail = "", string? ac
     public bool HasDetail => Detail.Length > 0;
     public string? ActionLabel { get; } = actionLabel;
     public ICommand? Action { get; } = action;
+    /// <summary>Red boxed notice (a block), instead of the plain orange warning.</summary>
+    public bool IsDanger { get; init; }
     public bool HasAction => Action != null && !string.IsNullOrEmpty(ActionLabel);
 
     /// <summary>Splits at the first ": " when the part before it is short enough to be a title.</summary>

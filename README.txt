@@ -43,4 +43,5 @@ NOTES
   ("More info" > "Run anyway"). Some antivirus programs flag tools that install DLLs into games
   heuristically: verify the file with SHA256SUMS.txt.
 - Components are downloaded from their authors' official repositories and verified.
-- Installation is blocked in games with anti-cheat (EasyAntiCheat, BattlEye).
+- Installation is blocked in games with anti-cheat (EasyAntiCheat, BattlEye), unless you unlock that
+  single game yourself ("Installa comunque" / Install anyway) after a warning about the ban risk.

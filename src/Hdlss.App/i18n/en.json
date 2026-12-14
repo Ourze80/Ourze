@@ -327,5 +327,13 @@
   "nr.import.error": "DLSS5 NR import",
   "nr.import.done": "{0} imported. It is now available among the card's variants.",
   "nr.author": "Author's page",
-  "nr.author.tip": "DLSS5 NR 12 is downloaded here with a subscription to the author, then imported with «Import DLSS5 NR…»."
+  "nr.author.tip": "DLSS5 NR 12 is downloaded here with a subscription to the author, then imported with «Import DLSS5 NR…».",
+  "ac.unlock": "Install anyway",
+  "ac.unlock.title": "Unlock {0}?",
+  "ac.unlock.body": "This game uses an anti-cheat. Graphics mods add DLLs that the anti-cheat can treat as tampering:\n• the game may not start;\n• in online play the account can be banned, even permanently.\n\nUse them only offline or in single player. The unlock applies to this game only and you can undo it at any time.",
+  "ac.unlock.tick": "I understand: the ban risk is mine",
+  "ac.unlock.go": "Unlock this game",
+  "ac.unlocked.title": "Anti-cheat: unlocked by you",
+  "ac.unlocked.detail": "Ban risk in online play. Play offline while the mods are installed.",
+  "ac.relock": "Lock again"
 }

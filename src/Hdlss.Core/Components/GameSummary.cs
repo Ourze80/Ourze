@@ -16,7 +16,7 @@ public sealed record GameSummary(GameBadge Badge, string Text, string? Tip = nul
         if (!game.HasExe) return new(GameBadge.NoExe, Tx.Get("sum.noExe"));
         var folder = game.Folder;
         if (Directory.Exists(Path.Combine(game.Root, "EasyAntiCheat")) || Directory.Exists(Path.Combine(game.Root, "BattlEye")))
-            return new(GameBadge.AntiCheat, Tx.Get("sum.antiCheat"));
+            return new(GameBadge.AntiCheat, Tx.Get(ComponentService.Unlocked(services.Settings, game.Id) ? "sum.antiCheatUnlocked" : "sum.antiCheat"));
         var state = services.States.Load(game.Id, folder);
         var nr = state.Get(RenoDxNrComponent.ComponentId) != null ? NrPath.Native
                : state.Get(FeederComponent.ComponentId) != null ? NrPath.Feeder

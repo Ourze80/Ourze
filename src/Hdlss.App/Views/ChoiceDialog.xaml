@@ -7,9 +7,11 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <TextBlock x:Name="MessageText" LineHeight="21" />
-        <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+        <TextBlock x:Name="MessageText" LineHeight="21" TextWrapping="Wrap" />
+        <CheckBox x:Name="TickBox" Grid.Row="1" Margin="0,16,0,0" Visibility="Collapsed" Checked="Tick_Changed" Unchecked="Tick_Changed" />
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
             <Button x:Name="CancelButton" IsCancel="True" IsDefault="True" />
             <Button x:Name="PrimaryButton" Style="{StaticResource Primary}" Margin="0" Click="Primary_Click" />
         </StackPanel>

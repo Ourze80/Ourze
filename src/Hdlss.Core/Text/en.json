@@ -77,7 +77,7 @@
   "menukey.label": "Menu key",
   "menukey.default": "Default ({0})",
   "menukey.conflict": "ReShade and OptiScaler would use the same key ({0}) to open the menu: pick a different key in «Menu key».",
-  "scan.antiCheat": "Anti-cheat detected (EasyAntiCheat/BattlEye): DLLs added to the game can trigger a ban. HDLSS5 doesn't install or change components in this game.",
+  "scan.antiCheat": "Anti-cheat detected (EasyAntiCheat/BattlEye): DLLs added to the game can trigger a ban. Installing is blocked here.",
   "hdr.desc": "Game-specific HDR mod, looked up by exact title in the RenoDX catalog. Adjust it from the ReShade menu (Home). Don't combine it with other HDR conversions or the engine's HDR.",
   "hdr.importLabel": "Import add-on…",
   "hdr.importFilter": "RenoDX add-on|renodx-*.addon64",
@@ -426,5 +426,6 @@
   "rdx.err.noImported": "No DLSS5 NR package imported: use \"Import DLSS5 NR…\" on the card.",
   "rdx.block.feeder12": "Feeder is not needed: with DLSS5 NR 12 remove it first (and Lumenite or other depth add-ons).",
   "rdx.block.reshade12": "ReShade too old: DLSS5 NR 12 needs ReShade {1} or newer, this game has {0}. Update ReShade from its card.",
-  "rdx.note12": "Launch the game: ReShade's menu key (Home) opens the DLSS5 NR panel. It also works without native DLSS."
+  "rdx.note12": "Launch the game: ReShade's menu key (Home) opens the DLSS5 NR panel. It also works without native DLSS.",
+  "sum.antiCheatUnlocked": "Anti-cheat · unlocked by you"
 }

@@ -188,7 +188,13 @@ public sealed partial class GameDetailViewModel : ObservableObject
             if (Game.Engine != EngineKind.Unknown) Chips.Add(Game.Engine == EngineKind.Unreal5 ? "Unreal Engine 5" : Game.Engine == EngineKind.Unreal4 ? "Unreal Engine 4" : "Unreal");
             Warnings.Clear();
             foreach (var w in Game.Warnings.Distinct()) Warnings.Add(WarningNotice(w));
-            if (ctx.Scan.AntiCheat != null) Warnings.Add(WarningNotice(ctx.Scan.AntiCheat));
+            if (ctx.Scan.AntiCheat != null)
+            {
+                var blocked = NoticeViewModel.FromText(ctx.Scan.AntiCheat);
+                Warnings.Add(ComponentService.AntiCheatBlock(ctx) != null
+                    ? new NoticeViewModel(blocked.Title, blocked.Detail, Loc.T("ac.unlock"), UnlockAntiCheatCommand) { IsDanger = true }
+                    : new NoticeViewModel(Loc.T("ac.unlocked.title"), Loc.T("ac.unlocked.detail"), Loc.T("ac.relock"), LockAntiCheatCommand));
+            }
             await UpdateSummaryAsync(ctx);
 
             Legacy.Clear();
@@ -716,6 +722,25 @@ public sealed partial class GameDetailViewModel : ObservableObject
         text.Contains("«Eseguibile", StringComparison.Ordinal) || text.Contains("«Executable & API", StringComparison.Ordinal)
             ? NoticeViewModel.FromText(text, Loc.T("notice.exe"), EditExeCommand)
             : NoticeViewModel.FromText(text);
+
+    /// <summary>Lifts the anti-cheat block for this game only, after an explicit, ticked confirmation.</summary>
+    [RelayCommand]
+    private async Task UnlockAntiCheatAsync()
+    {
+        if (!Dialogs.Choose(Loc.F("ac.unlock.title", Game.Name), Loc.T("ac.unlock.body"), Loc.T("ac.unlock.go"), mustTick: Loc.T("ac.unlock.tick"))) return;
+        await SetAntiCheatUnlockAsync(true);
+    }
+
+    [RelayCommand]
+    private Task LockAntiCheatAsync() => SetAntiCheatUnlockAsync(false);
+
+    private async Task SetAntiCheatUnlockAsync(bool allow)
+    {
+        Main.Host.Settings.Profile(Game.Id).AllowAntiCheat = allow;
+        Main.TrySaveSettings();
+        Main.Host.Log.Info($"Anti-cheat: blocco {(allow ? "tolto" : "rimesso")} per {Game.Name}");
+        await ReloadAsync();
+    }
 
     [RelayCommand]
     private async Task EditExeAsync()
