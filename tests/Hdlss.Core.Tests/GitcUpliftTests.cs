@@ -111,6 +111,20 @@ public class GitcUpliftTests : IDisposable
 
     private string Ini() => File.Exists(_f.GameFile("ReShade.ini")) ? _f.Read("ReShade.ini") : "";
 
+    [Theory]
+    [InlineData("NR feature created 3440x1440 (D3D12, FP16)", VerifyLevel.Working)]
+    [InlineData("NR ran on the game's frame", VerifyLevel.Working)]
+    [InlineData("NR runtime failed to load: nvngx_dlssnr.dll", VerifyLevel.Failed)]
+    [InlineData("NR feature creation failed: 0xBAD00001", VerifyLevel.Failed)]
+    [InlineData("nothing else", VerifyLevel.Partial)]
+    public async Task Verifier_reads_what_gitc_writes_to_the_reshade_log(string line, VerifyLevel expected)
+    {
+        Web(Zip());
+        _f.Engine.Apply(await Plan(Context()));
+        File.WriteAllText(_f.GameFile("ReShade.log"), "Registered add-on \"GITC Uplift\" v2.1.0.\r\n" + line + "\r\n");
+        Assert.Equal(expected, Verifier.Check(Context()).Level);
+    }
+
     [Fact]
     public async Task Plan_puts_addons_model_and_shaders_in_place_and_removal_undoes_it()
     {
