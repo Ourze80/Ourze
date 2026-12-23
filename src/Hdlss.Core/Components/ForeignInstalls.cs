@@ -29,8 +29,8 @@ public static partial class ForeignInstalls
 {
     // Files that belong to the game itself: never imported, so a removal can never delete them.
     [GeneratedRegex(@"(^|/)(nvngx_dlss[dg]?\.dll|sl\.[a-z0-9_.]+\.dll|nvngx\.dll)$", RegexOptions.IgnoreCase)] private static partial Regex GameOwned();
-    [GeneratedRegex(@"^renodx-(?!dlss|mfg).*\.addon64$", RegexOptions.IgnoreCase)] private static partial Regex RenoDxHdrAddon();
-    [GeneratedRegex(@"^renodx-dlss5.*\.addon64$", RegexOptions.IgnoreCase)] private static partial Regex RenoDxNrAddon();
+    [GeneratedRegex(@"^renodx-(?!dlss|mfg).*\.addon(64|32)$", RegexOptions.IgnoreCase)] private static partial Regex RenoDxHdrAddon();
+    [GeneratedRegex(@"^renodx-dlss5.*\.addon(64|32)$", RegexOptions.IgnoreCase)] private static partial Regex RenoDxNrAddon();
     [GeneratedRegex(@"^(amd_fidelityfx_.*|libxess.*|libxell|fakenvapi|dlssg_to_fsr3_amd_is_better)\.dll$", RegexOptions.IgnoreCase)] private static partial Regex OptiScalerSidecar();
 
     private static readonly string[] BackupSuffixes = [".dlss5-autopilot-backup", ".dlss5kur-yedek", ".dlss5-installer-backup"];
@@ -106,6 +106,11 @@ public static partial class ForeignInstalls
             record.Version = label12;
             record.Meta["variant"] = RenoDxNrComponent.Variant12;
         }
+        else if (install.ComponentId == RenoDxNrComponent.ComponentId && install.Files.Any(f => GitcUplift.IsAddon(f.Path)))
+        {
+            record.Version = $"{GitcUplift.Product} (importato)";
+            record.Meta["variant"] = GitcUplift.Variant;
+        }
         var notes = new List<string>();
         foreach (var f in install.Files)
         {
@@ -124,6 +129,8 @@ public static partial class ForeignInstalls
         };
         plan.Notes.Add(Tx.Get("imp.noteMain", install.Source, install.Files.Count));
         plan.Notes.AddRange(notes);
+        if (install.Files.Any(f => Path.GetFileName(f.Path).Equals(GitcUplift.EffectFile, StringComparison.OrdinalIgnoreCase)))
+            plan.Notes.Add(Tx.Get("gitc.note.shaderImported"));
         return plan;
     }
 
@@ -131,13 +138,13 @@ public static partial class ForeignInstalls
     {
         var s = ctx.Scan;
         bool feed = s.Addons.Any(a => Path.GetFileName(a).Equals(FeederComponent.FeedAddon, StringComparison.OrdinalIgnoreCase));
-        bool IsNr(string a) => RenoDxNrAddon().IsMatch(Path.GetFileName(a)) || s.IsNrAddon(a);
+        bool IsNr(string a) => RenoDxNrAddon().IsMatch(Path.GetFileName(a)) || GitcUplift.IsAddon(a) || s.IsNrAddon(a);
         bool renoNr = s.Addons.Any(IsNr);
         switch (id)
         {
             case ReShadeComponent.ComponentId when s.ReShadeLoaders.Count == 1:
                 yield return s.ReShadeLoaders[0];
-                if (s.ReShadeLoaders[0] == Vulkan.ReShadeDll) yield return Vulkan.ReShadeJson;
+                if (Vulkan.IsReShadeDll(s.ReShadeLoaders[0])) yield return Vulkan.ReShadeJsonFor(ctx.Is32);
                 break;
             case FeederComponent.ComponentId when feed:
                 foreach (var a in s.Addons.Where(a => Path.GetFileName(a).Equals(FeederComponent.FeedAddon, StringComparison.OrdinalIgnoreCase) || RenoDxNrAddon().IsMatch(Path.GetFileName(a))))
@@ -150,6 +157,18 @@ public static partial class ForeignInstalls
                 foreach (var a in s.Addons.Where(IsNr))
                 {
                     yield return a;
+                    if (GitcUplift.IsAddon(a))
+                    {
+                        var at = a.Contains('/') ? a[..(a.LastIndexOf('/') + 1)] : "";
+                        var old = GitcUplift.OldNames.Contains(Path.GetFileName(a), StringComparer.OrdinalIgnoreCase);
+                        foreach (var name in old ? GitcUplift.OldNames : [GitcUplift.Addon64, GitcUplift.Addon32, GitcUplift.Helper])
+                            yield return at + name;
+                        yield return at + GitcUplift.DataDir + "/nvngx_dlssnr.dll";
+                        // Its effects, wherever the user copied them: otherwise the next install would add a second copy.
+                        if (GitcUplift.FindShaders(ctx).Folder is { } fx)
+                            foreach (var name in GitcUplift.EffectFiles) yield return fx.Length == 0 ? name : fx + "/" + name;
+                        continue;
+                    }
                     // DLSS5 NR 12.x: the 32-bit add-on and the host folder next to it belong to the same package.
                     if (!s.IsNrAddon(a)) continue;
                     var dir = a.Contains('/') ? a[..(a.LastIndexOf('/') + 1)] : "";
@@ -160,7 +179,8 @@ public static partial class ForeignInstalls
                     if (Directory.Exists(host))
                         foreach (var h in Directory.EnumerateFiles(host, "*", SearchOption.AllDirectories)) yield return PathGuard.RelativeTo(ctx.Folder, h);
                 }
-                yield return "nvngx_dlssnr.dll";
+                // GITC Uplift keeps its model in its own folder: a model beside the exe is not part of it.
+                if (s.Addons.Where(IsNr).Any(a => !GitcUplift.IsAddon(a))) yield return "nvngx_dlssnr.dll";
                 break;
             case OptiScalerComponent.ComponentId when s.OptiScalerProxies.Count == 1:
                 yield return s.OptiScalerProxy!;
@@ -232,7 +252,7 @@ public static partial class ForeignInstalls
 
     private static string? Version(GameContext ctx, ForeignInstall install)
     {
-        var dll = install.Files.Select(f => f.Path).FirstOrDefault(p => p.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".addon64", StringComparison.OrdinalIgnoreCase));
+        var dll = install.Files.Select(f => f.Path).FirstOrDefault(p => p.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".addon64", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".addon32", StringComparison.OrdinalIgnoreCase));
         if (dll == null) return null;
         var v = PeFile.FileVersion(PathGuard.Resolve(ctx.Folder, dll));
         return v == null || v == new System.Version(0, 0, 0, 0) ? null : v.ToString();

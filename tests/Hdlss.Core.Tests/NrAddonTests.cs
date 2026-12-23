@@ -199,6 +199,32 @@ public class NrAddonTests : IDisposable
         Assert.Contains(variants, c => c.Value == "shortfuse");
     }
 
+    [Fact]
+    public async Task Older_imported_versions_stay_selectable_and_install_their_own_package()
+    {
+        _services.NrAddons.Import(Package("15.6.76"));
+        _services.NrAddons.Import(Package("16.0.0"));
+        var variants = ComponentCatalog.Get(RenoDxNrComponent.ComponentId).Options.Single(o => o.Key == "variant").Choices;
+        Assert.Contains(variants, c => c.Value == "lecram12" && c.Label == "Lecram 16.0.0");
+        Assert.Contains(variants, c => c.Value == "lecram12@15.6.76" && c.Label == "Lecram 15.6.76");
+
+        FakeReShade("6.8.0");
+        var comp = ComponentCatalog.Get(RenoDxNrComponent.ComponentId);
+        var ctx = Context();
+        var pinned = new Dictionary<string, string> { ["variant"] = "lecram12@15.6.76" };
+        Assert.StartsWith("Lecram 15.6.76 · ", await comp.LatestVersionAsync(ctx, pinned, default));
+        Assert.StartsWith("Lecram 16.0.0 · ", await comp.LatestVersionAsync(ctx, new Dictionary<string, string> { ["variant"] = "lecram12" }, default));
+
+        var model = _f.PayloadFile("nvngx_dlssnr.dll", "model-bytes");
+        var plan = ((RenoDxNrComponent)comp).Plan12(ctx, model, NrModels.Rtx40, "lecram12@15.6.76");
+        Assert.StartsWith("Lecram 15.6.76", plan.Version);
+        _f.Engine.Apply(plan);
+        Assert.Equal("Lecram 15.6.76", NrAddonInfo.Identify(Path.Combine(_f.Game, "dlss5-nr.addon64")));
+
+        // a pinned version that is no longer imported falls back to the newest
+        Assert.Equal("Lecram 16.0.0", RenoDxNrComponent.PackageFor(_services.NrAddons, "lecram12@12.9.9")!.Label);
+    }
+
     // ---- plan
 
     [Fact]
@@ -260,8 +286,11 @@ public class NrAddonTests : IDisposable
         var services = new Services(_f.Paths, settings, _f.Store, _f.States, _f.Engine, _http, Diagnostics.Log.Null);
         var exe = _f.GameFile("Game.exe", "MZ");
         var ctx = new GameContext(new Game { Id = "g1", Name = "T", Root = _f.Game, Exe = exe, Store = GameStore.Manual }, services, new GpuInfo("RTX", "600.0", 40));
-        await Assert.ThrowsAsync<BlockedException>(() => comp.PlanInstallAsync(ctx, new Dictionary<string, string> { ["variant"] = "lecram" }, null, default));
-        Assert.Contains(comp.Blockers(ctx), b => b.Contains("DirectX 12", StringComparison.OrdinalIgnoreCase) || b.Contains("DX12", StringComparison.OrdinalIgnoreCase));
+        // The card is not blocked (GITC Uplift runs on DX11): the refusal comes with the chosen variant.
+        var refused = await Assert.ThrowsAsync<BlockedException>(() => comp.PlanInstallAsync(ctx, new Dictionary<string, string> { ["variant"] = "lecram" }, null, default));
+        Assert.Contains("DirectX 12", refused.Message);
+        Assert.Contains("GITC Uplift", refused.Message);
+        Assert.DoesNotContain(comp.Blockers(ctx), b => b.Contains("DirectX 12", StringComparison.OrdinalIgnoreCase) || b.Contains("DX12", StringComparison.OrdinalIgnoreCase));
         services.NrAddons.Import(Package("12.9.9"));
         Assert.DoesNotContain(comp.Blockers(ctx), b => b.Contains("DirectX 12", StringComparison.OrdinalIgnoreCase) || b.Contains("DX12", StringComparison.OrdinalIgnoreCase));
     }
@@ -409,7 +438,10 @@ public class NrAddonTests : IDisposable
     public void Advisor_recommends_RenoDX_on_DX11_without_DLSS_when_12_is_imported()
     {
         var ctx = Dx11Context(out var services);
-        Assert.Equal(NrPath.Feeder, NrAdvisor.Recommend(ctx).Path);
+        // Without an import the RenoDX NR card defaults to GITC Uplift: same path, no Feeder.
+        var plain = NrAdvisor.Recommend(ctx);
+        Assert.Equal(NrPath.Native, plain.Path);
+        Assert.Equal(Hdlss.Core.Text.Tx.Get("nr.reason.gitcDefault"), plain.Reason);
         services.NrAddons.Import(Package("12.9.9"));
         Assert.Equal(NrPath.Native, NrAdvisor.Recommend(ctx).Path);
     }

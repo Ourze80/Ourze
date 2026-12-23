@@ -32,7 +32,9 @@ public static class NrAdvisor
         : null;
 
     /// <summary>True when the game ships NVIDIA DLSS Super Resolution somewhere in its install.</summary>
-    public static bool HasNativeDlss(GameContext ctx)
+    public static bool HasNativeDlss(GameContext ctx) => ctx.HasNativeDlss;
+
+    internal static bool FindNativeDlss(GameContext ctx)
     {
         var feeder = ctx.State.Get(FeederComponent.ComponentId);
         foreach (var file in DlssFiles.Find(ctx.Game.Root))
@@ -50,9 +52,16 @@ public static class NrAdvisor
         bool dlss = HasNativeDlss(ctx);
         if (Installed(ctx) is { } current) return new(current, Tx.Get("nr.reason.installed"), dlss);
         if (!ctx.Gpu.SupportsNr) return new(null, Tx.Get("nr.reason.noGpu"), dlss);
+        if (ctx.Api == GraphicsApi.Unknown) return new(null, Tx.Get("nr.reason.unknownApi"), dlss);
+        // 32-bit games and DirectX 9/10 / OpenGL: ReShade + GITC Uplift is the only path.
+        if (RenoDxNrComponent.OnlyGitc(ctx))
+            return new(NrPath.Native, Tx.Get("nr.reason.gitc", ctx.Is32 ? Tx.Get("game.bits32") + " · " + ctx.Api.Label() : ctx.Api.Label()), dlss);
         // A locally imported DLSS5 NR 12 needs neither native DLSS nor Feeder: RenoDX NR card, any DX11/12/Vulkan game.
         if (ctx.Services.NrAddons.Newest != null && !(ctx.Api == GraphicsApi.DX12 && dlss) && ctx.Api is GraphicsApi.DX11 or GraphicsApi.DX12 or GraphicsApi.Vulkan)
             return new(NrPath.Native, Tx.Get("nr.reason.lecram12"), dlss);
+        // No DLSS for Lecram 10.8 to build on: GITC Uplift is the default variant of the RenoDX NR card, no Feeder needed.
+        if (ctx.Api is GraphicsApi.DX11 or GraphicsApi.DX12 or GraphicsApi.Vulkan && RenoDxNrComponent.PrefersGitc(ctx))
+            return new(NrPath.Native, Tx.Get("nr.reason.gitcDefault"), dlss);
         return ctx.Api switch
         {
             GraphicsApi.DX12 when dlss => new(NrPath.Native, Tx.Get("nr.reason.native"), true),

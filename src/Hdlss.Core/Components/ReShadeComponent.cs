@@ -8,8 +8,9 @@ using Hdlss.Core.Transactions;
 namespace Hdlss.Core.Components;
 
 /// <summary>
-/// ReShade with full add-on support, from reshade.me. DX: proxy DLL (dxgi.dll, or
-/// ReShade64.dll chained through OptiScaler). Vulkan: per-game layer, no registry changes.
+/// ReShade with full add-on support, from reshade.me, in the game's bitness. DX10-12: proxy DLL
+/// (dxgi.dll, or ReShade64.dll chained through OptiScaler). DX9: d3d9.dll. OpenGL: opengl32.dll (same names as ReShade's own installer). Vulkan: per-game layer, enabled for the game's
+/// executables only through the per-user loader settings file (<see cref="VulkanLoaderSettings"/>).
 /// </summary>
 public sealed partial class ReShadeComponent : ComponentBase
 {
@@ -17,6 +18,7 @@ public sealed partial class ReShadeComponent : ComponentBase
     public override string Id => ComponentId;
     public override string Name => "ReShade (add-on)";
     public override string Description => Tx.Get("rs.desc");
+    public override bool Supports32Bit => true;
     public override IReadOnlyList<ComponentOption> Options => [MenuKeys.Option(MenuKeys.ReShadeDefault)];
 
     [GeneratedRegex(@"ReShade_Setup_(\d+\.\d+\.\d+)_Addon\.exe")] private static partial Regex SetupName();
@@ -48,11 +50,13 @@ public sealed partial class ReShadeComponent : ComponentBase
         var temp = Path.Combine(ctx.Services.Paths.Temp, Guid.NewGuid().ToString("N"));
         try
         {
+            // The setup carries both builds: ReShade64.dll and ReShade32.dll.
+            var name = ctx.Is32 ? "ReShade32.dll" : "ReShade64.dll";
             using (var zip = Archives.OpenAppendedZip(setup))
-                Archives.ExtractZip(zip, temp, n => n == "ReShade64.dll", 80L << 20, 80L << 20);
-            var dll = Path.Combine(temp, "ReShade64.dll");
-            if (!FolderScan.IsReShade(dll) || !PeFile.ContainsAscii(dll, "ReShadeRegisterAddon"))
-                throw new HdlssException(Tx.Get("rs.err.dll"));
+                Archives.ExtractZip(zip, temp, n => n == name, 80L << 20, 80L << 20);
+            var dll = Path.Combine(temp, name);
+            if (!FolderScan.IsReShade(dll, ctx.Is32) || !PeFile.ContainsAscii(dll, "ReShadeRegisterAddon"))
+                throw new HdlssException(Tx.Get("rs.err.dll", ctx.Is32 ? 32 : 64));
             return PlanFor(ctx, dll, version, url, Option(options, MenuKeys.OptionKey));
         }
         finally
@@ -80,25 +84,64 @@ public sealed partial class ReShadeComponent : ComponentBase
         var record = ctx.State.Get(Id) ?? throw new HdlssException(Tx.Get("rs.err.notManaged"));
         var loader = record.Files.FirstOrDefault(f => f.Path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
                      ?? throw new HdlssException(Tx.Get("rs.err.noDll"));
+        if (WrongBitness(ctx) is { } wrong) throw new BlockedException(wrong);
         var dll = ctx.Services.Store.Open(loader.After);
         return PlanFor(ctx, dll, record.Version, record.Meta.GetValueOrDefault("source", ""), record.Meta.GetValueOrDefault(MenuKeys.OptionKey, MenuKeys.Default));
     }
 
+    /// <summary>The managed ReShade has the other bitness (the user chose another executable): it cannot load. Null when fine.</summary>
+    public static string? WrongBitness(GameContext ctx)
+    {
+        var loader = ctx.State.Get(ComponentId)?.Files.Select(f => f.Path).FirstOrDefault(p => p.EndsWith(".dll", StringComparison.OrdinalIgnoreCase));
+        if (loader == null) return null;
+        var file = PathGuard.Resolve(ctx.Folder, loader);
+        return (ctx.Is32 ? PeFile.IsPe64(file) : PeFile.IsPe32(file)) ? Tx.Get("compat.wrongBits", loader, ctx.Is32 ? 64 : 32, ctx.Is32 ? 32 : 64) : null;
+    }
+
+    /// <summary>ReShade is loaded by OptiScaler here. OptiScaler is 64-bit and DirectX 11/12 only.</summary>
+    public static bool ViaOptiScaler(GameContext ctx) =>
+        ctx.Scan.OptiScalerProxy != null && ctx.Api != GraphicsApi.Vulkan && !ctx.Is32 && !ctx.LegacyApi;
+
     /// <summary>The loader file ReShade should use in this folder.</summary>
     public static string DesiredLoader(GameContext ctx, string? currentManaged) =>
-        ctx.Api == GraphicsApi.Vulkan ? Vulkan.ReShadeDll
+        ctx.Api == GraphicsApi.Vulkan ? Vulkan.ReShadeDllFor(ctx.Is32)
         // API not recognized (override lost, game updated): never turn a working Vulkan layer into a DirectX proxy.
-        : ctx.Api == GraphicsApi.Unknown && string.Equals(currentManaged, Vulkan.ReShadeDll, StringComparison.OrdinalIgnoreCase) ? Vulkan.ReShadeDll
-        : ctx.Scan.OptiScalerProxy != null ? "ReShade64.dll"
-        : currentManaged != null && FolderScan.ProxyNames.Contains(currentManaged, StringComparer.OrdinalIgnoreCase) ? currentManaged : "dxgi.dll";
+        : ctx.Api == GraphicsApi.Unknown && Vulkan.IsReShadeDll(currentManaged) ? currentManaged!
+        : ViaOptiScaler(ctx) ? "ReShade64.dll"
+        : ProxyFor(ctx, currentManaged);
+
+    /// <summary>
+    /// Proxy name for the API; a managed one that also works there is kept. When the API is only a guess
+    /// (64-bit exe importing d3d9/opengl32), any managed proxy is kept: it may be the one that works.
+    /// </summary>
+    private static string ProxyFor(GameContext ctx, string? current)
+    {
+        if (ctx.LegacyApiGuessed && current != null && FolderScan.ProxyNames.Contains(current, StringComparer.OrdinalIgnoreCase)) return current;
+        var api = ctx.Api;
+        string[] own = api switch { GraphicsApi.DX9 => ["d3d9.dll"], GraphicsApi.OpenGL => ["opengl32.dll"], _ => ["dxgi.dll"] };
+        // dxgi.dll and d3d12.dll are never loaded by DirectX 9 / OpenGL games.
+        var usable = api is GraphicsApi.DX9 or GraphicsApi.OpenGL ? own.Concat(FolderScan.ProxyNames.Except(["dxgi.dll", "d3d12.dll"])) : FolderScan.ProxyNames;
+        return current != null && usable.Contains(current, StringComparer.OrdinalIgnoreCase) ? current : own[0];
+    }
+
+    /// <summary>How the Vulkan layer will be loaded: from any launcher, or only with HDLSS5's «Avvia».</summary>
+    /// <remarks>Steam games restart themselves through steam.exe, so «Avvia» is never offered as the way out for them.</remarks>
+    internal static string VulkanNote(GameContext ctx)
+    {
+        var steam = GameLauncher.RelaunchedByStore(ctx.Game);
+        return ctx.Services.VulkanLoader is not { } loader ? Tx.Get(steam ? "rs.note.vulkanUnavailableSteam" : "rs.note.vulkanHdlss")
+            : loader.ForeignFile() is { } foreign ? Tx.Get(steam ? "rs.note.vulkanForeignSteam" : "rs.note.vulkanForeign", foreign)
+            : Tx.Get("rs.note.vulkan");
+    }
 
     private ChangePlan PlanFor(GameContext ctx, string dll, string version, string url, string menuKey)
     {
         {
-            if (ctx.Api != GraphicsApi.Vulkan && ctx.Scan.OptiScalerProxies.Count > 1)
+            var viaOpti = ViaOptiScaler(ctx);
+            if (viaOpti && ctx.Scan.OptiScalerProxies.Count > 1)
                 throw new BlockedException(Tx.Get("rs.err.manyOpti"));
             var key = MenuKeys.Parse(menuKey) ?? MenuKeys.ReShadeKey(ctx);
-            if (ctx.Api != GraphicsApi.Vulkan && ctx.Scan.OptiScalerProxy != null && key == MenuKeys.OptiScalerKey(ctx))
+            if (viaOpti && key == MenuKeys.OptiScalerKey(ctx))
                 throw new BlockedException(MenuKeys.ConflictMessage(key));
             var plan = ctx.NewPlan(this, version);
             if (url.Length > 0) plan.Meta("source", url);
@@ -106,20 +149,21 @@ public sealed partial class ReShadeComponent : ComponentBase
             MenuKeys.Apply(plan, ctx.State.Get(Id), ctx.Scan.ReShadeConfig, "INPUT", "KeyOverlay", menuKey, MenuKeys.ReShadeDefault, MenuKeys.ReShadeFormat);
             if (ctx.Api == GraphicsApi.Vulkan)
             {
-                plan.AddFile(Vulkan.ReShadeDll, dll);
-                plan.AddBytes(Vulkan.ReShadeJson, Vulkan.LayerManifest(Vulkan.ReShadeLayer, "ReShade64.dll", reshade: true));
+                var layer = Vulkan.ReShadeDllFor(ctx.Is32);
+                plan.AddFile(layer, dll);
+                plan.AddBytes(Vulkan.ReShadeJsonFor(ctx.Is32), Vulkan.LayerManifest(Vulkan.ReShadeLayer, Path.GetFileName(layer), reshade: true));
                 plan.IniSetIfMissing("ReShade.ini", "ADDON", "AddonPath", ".\\");
-                plan.Note(Tx.Get("rs.note.vulkan"));
+                plan.Note(VulkanNote(ctx));
             }
-            else if (ctx.Scan.OptiScalerProxy != null)
+            else if (viaOpti)
             {
                 plan.AddFile("ReShade64.dll", dll);
                 plan.IniSet("OptiScaler.ini", "Plugins", "LoadReshade", "true");
-                plan.Note(Tx.Get("rs.note.opti", ctx.Scan.OptiScalerProxy));
+                plan.Note(Tx.Get("rs.note.opti", ctx.Scan.OptiScalerProxy!));
             }
             else
             {
-                var target = ctx.State.Get(Id)?.Files.Select(f => f.Path).FirstOrDefault(p => FolderScan.ProxyNames.Contains(p, StringComparer.OrdinalIgnoreCase)) ?? "dxgi.dll";
+                var target = ProxyFor(ctx, ctx.State.Get(Id)?.Files.Select(f => f.Path).FirstOrDefault(p => p.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)));
                 var full = plan.Full(target);
                 if (File.Exists(full) && !FolderScan.IsReShade(full)) throw new BlockedException(Tx.Get("rs.err.otherOwner", target));
                 plan.AddFile(target, dll);

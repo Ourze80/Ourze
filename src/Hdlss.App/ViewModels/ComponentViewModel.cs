@@ -112,7 +112,9 @@ public sealed partial class ComponentViewModel : ObservableObject
     public string CategoryName => ComponentCatalog.CategoryName(Component.Category);
 
     /// <summary>Main button: shown only when there is something to do.</summary>
-    public bool ShowAction => !CanImportExternal && State is UpdateState.NotInstalled or UpdateState.UpdateAvailable or UpdateState.OptionsChanged;
+    public bool ShowAction => !CanImportExternal && !ImportOnly && State is UpdateState.NotInstalled or UpdateState.UpdateAvailable or UpdateState.OptionsChanged;
+    /// <summary>Nothing to download (e.g. "Add-on ReShade"): the import button is the only way in.</summary>
+    private bool ImportOnly => Component is ILocalImport { ImportOnly: true };
     public string ActionLabel => State switch
     {
         UpdateState.UpdateAvailable when IsDowngrade => Loc.T("comp.reinstall"),
@@ -129,7 +131,7 @@ public sealed partial class ComponentViewModel : ObservableObject
     partial void OnVersionsTextChanged(string value) { OnPropertyChanged(nameof(HasVersions)); OnPropertyChanged(nameof(ShowDowngradeWarning)); }
     partial void OnIsDowngradeChanged(bool value) { OnPropertyChanged(nameof(ActionLabel)); OnPropertyChanged(nameof(ShowDowngradeWarning)); }
     /// <summary>Secondary "Reinstalla": when the latest version can't be checked, or for tinkerers.</summary>
-    public bool ShowReinstall => IsManaged && (State == UpdateState.Unknown || State == UpdateState.UpToDate && _owner.Advanced);
+    public bool ShowReinstall => IsManaged && !ImportOnly && (State == UpdateState.Unknown || State == UpdateState.UpToDate && _owner.Advanced);
     public bool IsChecking => State == UpdateState.Checking;
     public string CheckingText => IsManaged || Kind == ComponentStatusKind.External ? Loc.T("comp.checkingUpdates") : Loc.T("comp.checkingAvail");
     /// <summary>Why this component can't be installed for the game (e.g. no mod in the catalog).</summary>
@@ -152,8 +154,8 @@ public sealed partial class ComponentViewModel : ObservableObject
         _owner = owner;
         Component = component;
         Step = step;
-        Options = new(component.Options.Select(o => new OptionViewModel(o)));
         var ctx = owner.Context!;
+        Options = new(component.OptionsFor(ctx).Select(o => new OptionViewModel(o)));
         _record = ctx.State.Get(component.Id);
         IsManaged = _record != null;
         // Pre-select the options the component was installed with.

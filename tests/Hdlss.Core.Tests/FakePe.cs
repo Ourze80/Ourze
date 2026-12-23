@@ -5,7 +5,7 @@ namespace Hdlss.Core.Tests;
 /// <summary>Smallest valid x64 PE with a version resource (ProductName / FileVersion), for tests.</summary>
 public static class FakePe
 {
-    public static byte[] Build(string productName, string fileVersion, string? marker = null)
+    public static byte[] Build(string productName, string fileVersion, string? marker = null, bool x86 = false)
     {
         var rsrc = Resource(productName, fileVersion);
         int rawSize = (rsrc.Length + 0x1FF) & ~0x1FF;
@@ -15,21 +15,47 @@ public static class FakePe
         w.Seek(60, SeekOrigin.Begin); w.Write(64);
         w.Seek(64, SeekOrigin.Begin);
         w.Write(0x00004550u);
-        w.Write((ushort)0x8664); w.Write((ushort)1); w.Write(0); w.Write(0); w.Write(0); w.Write((ushort)240); w.Write((ushort)0x2022);
+        w.Write((ushort)(x86 ? 0x14C : 0x8664)); w.Write((ushort)1); w.Write(0); w.Write(0); w.Write(0); w.Write((ushort)(x86 ? 224 : 240)); w.Write((ushort)0x2022);
         long opt = w.BaseStream.Position;
-        w.Write((ushort)0x20B);
+        w.Write((ushort)(x86 ? 0x10B : 0x20B));
         w.Seek((int)opt + 32, SeekOrigin.Begin); w.Write(0x1000); w.Write(0x200);          // alignments
         w.Seek((int)opt + 48, SeekOrigin.Begin); w.Write((ushort)6); w.Write((ushort)0);   // subsystem version
         w.Seek((int)opt + 56, SeekOrigin.Begin); w.Write(0x1000 + ((rsrc.Length + 0xFFF) & ~0xFFF)); w.Write(0x200);
         w.Seek((int)opt + 68, SeekOrigin.Begin); w.Write((ushort)3);
-        w.Seek((int)opt + 108, SeekOrigin.Begin); w.Write(16);
-        w.Seek((int)opt + 112 + 2 * 8, SeekOrigin.Begin); w.Write(0x1000); w.Write(rsrc.Length);
-        w.Seek((int)opt + 240, SeekOrigin.Begin);
+        int dirs = (int)opt + (x86 ? 96 : 112);
+        w.Seek(dirs - 4, SeekOrigin.Begin); w.Write(16);
+        w.Seek(dirs + 2 * 8, SeekOrigin.Begin); w.Write(0x1000); w.Write(rsrc.Length);
+        w.Seek((int)opt + (x86 ? 224 : 240), SeekOrigin.Begin);
         w.Write(Encoding.ASCII.GetBytes(".rsrc\0\0\0")); w.Write(rsrc.Length); w.Write(0x1000); w.Write(rawSize); w.Write(0x200);
         w.Write(0); w.Write(0); w.Write(0); w.Write(0x40000040);
         w.Seek(0x200, SeekOrigin.Begin); w.Write(rsrc);
         w.Flush();
         if (marker != null) Encoding.ASCII.GetBytes(marker).CopyTo(file, 0x200 + rawSize);
+        return file;
+    }
+
+    /// <summary>A program without resources: only the import table (regular or delay-load) and, for .NET, the CLR header flags.</summary>
+    public static byte[] Program(bool x86, string[] imports, bool delayLoad = false, uint? clrFlags = null)
+    {
+        const int raw = 0x400, rva = 0x1000;
+        var file = new byte[raw + 0x1000];
+        var w = new BinaryWriter(new MemoryStream(file));
+        void At(int position) => w.Seek(position, SeekOrigin.Begin);
+        w.Write((ushort)0x5A4D); At(60); w.Write(64); At(64);
+        w.Write(0x00004550u); w.Write((ushort)(x86 ? 0x14C : 0x8664)); w.Write((ushort)1);
+        w.Write(0); w.Write(0); w.Write(0); w.Write((ushort)(x86 ? 224 : 240)); w.Write((ushort)2);
+        int opt = 88, dirs = opt + (x86 ? 96 : 112);
+        w.Write((ushort)(x86 ? 0x10B : 0x20B));
+        At(dirs + (delayLoad ? 13 : 1) * 8); w.Write(rva);
+        if (clrFlags != null) { At(dirs + 14 * 8); w.Write(rva + 0x800); At(raw + 0x800 + 16); w.Write(clrFlags.Value); }
+        At(opt + (x86 ? 224 : 240));
+        w.Write(Encoding.ASCII.GetBytes(".rdata\0\0")); w.Write(0x1000); w.Write(rva); w.Write(0x1000); w.Write(raw);
+        for (int i = 0; i < imports.Length; i++)
+        {
+            At(raw + i * (delayLoad ? 32 : 20) + (delayLoad ? 4 : 12)); w.Write(rva + 0x400 + i * 32);
+            At(raw + 0x400 + i * 32); w.Write(Encoding.ASCII.GetBytes(imports[i]));
+        }
+        w.Flush();
         return file;
     }
 

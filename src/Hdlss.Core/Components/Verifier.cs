@@ -46,9 +46,9 @@ public static class Verifier
         {
             foreach (var line in lines)
             {
-                if (Regex.IsMatch(line, @"(Loaded|Registered).*(renodx-dlss5|dlss5-feed|Neural Rendering|DLSS ?5)", RegexOptions.IgnoreCase)) loaded = true;
-                if (Regex.IsMatch(line, @"feature ready|frame delivered|ENGAGED|DlssNr.*(created|init(ialized)?\b.*(ok|success))|Neural Rendering (active|enabled|ready)", RegexOptions.IgnoreCase)) ran = true;
-                if (Regex.IsMatch(line, @"(failed to (load|create|initialize)).*(dlss|ngx|neural|add-?on)|NVSDK_NGX_Result_Fail|access violation", RegexOptions.IgnoreCase))
+                if (Regex.IsMatch(line, @"(Loaded|Registered).*(renodx-dlss5|dlss5-feed|gitc-uplift|GITC Uplift|Neural Rendering|DLSS ?5)", RegexOptions.IgnoreCase)) loaded = true;
+                if (Regex.IsMatch(line, @"feature ready|frame delivered|ENGAGED|DlssNr.*(created|init(ialized)?\b.*(ok|success))|Neural Rendering (active|enabled|ready)|NR feature created \d+x\d+|NR ran on the (game's )?frame", RegexOptions.IgnoreCase)) ran = true;
+                if (Regex.IsMatch(line, @"(failed to (load|create|initialize)).*(dlss|ngx|neural|add-?on)|NR (runtime failed to load|feature creation failed)|NVSDK_NGX_Result_Fail|access violation", RegexOptions.IgnoreCase))
                 {
                     failed = true;
                     if (details.Count < 4) details.Add($"{name}: {line.Trim()[..Math.Min(160, line.Trim().Length)]}");

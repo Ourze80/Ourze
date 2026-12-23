@@ -10,7 +10,7 @@ public sealed class ComponentService(Services services)
     public static void CheckGlobal(GameContext ctx)
     {
         if (ctx.Game.ProtectedReason != null) throw new BlockedException(ctx.Game.ProtectedReason);
-        if (!IO.PeFile.IsPe64(ctx.Game.Exe) && !Games.XboxLibrary.IsDeclaredX64(ctx.Game, ctx.Game.Exe)) throw new BlockedException(Tx.Get("svc.notX64"));
+        if (!IO.PeFile.IsProgram(ctx.Game.Exe) && !Games.XboxLibrary.IsDeclaredX64(ctx.Game, ctx.Game.Exe)) throw new BlockedException(Tx.Get("svc.notX64"));
         if (AntiCheatBlock(ctx) is { } antiCheat) throw new BlockedException(antiCheat);
         GameLauncher.EnsureClosed(ctx.Game);
     }
@@ -58,6 +58,27 @@ public sealed class ComponentService(Services services)
     {
         GameLauncher.EnsureClosed(ctx.Game);
         try { return services.Engine.Apply(plan, progress); }
-        finally { ctx.Refresh(); }
+        finally
+        {
+            ctx.Refresh();
+            SyncVulkanLoader(ctx);
+        }
     }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _notices = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Keeps the game's Vulkan loader settings entry in step with what is installed (outside the game
+    /// folder, so not part of the transaction). A failure never undoes the change: it is logged and
+    /// left as a notice for that game's page.
+    /// </summary>
+    public void SyncVulkanLoader(GameContext ctx)
+    {
+        if (services.VulkanLoader is not { } loader) return;
+        if (loader.Sync(ctx) == VulkanLoaderResult.Failed && (Vulkan.UsesLayers(ctx) || ctx.Api == Games.GraphicsApi.Vulkan))
+            _notices[ctx.Game.Id] = Tx.Get(GameLauncher.RelaunchedByStore(ctx.Game) ? "vk.settings.failedSteam" : "vk.settings.failed", ctx.Game.Name);
+    }
+
+    /// <summary>The message left for this game by its last change (then cleared), or null.</summary>
+    public string? TakeNotice(string gameId) => _notices.TryRemove(gameId, out var notice) ? notice : null;
 }

@@ -19,8 +19,8 @@ public static class NrConflicts
     public const string MirrorFolder = "_storage_";
     public const string CleanupId = "compat-nr";
 
-    private static readonly Regex NrName = new(@"^(renodx-dlss5[^\\/]*|renodx-dlss|dlss5-nr[^\\/]*)\.addon64$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex FeederName = new(@"^(dlss5-feed[^\\/]*|[^\\/]*lumenite[^\\/]*)\.addon64$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex NrName = new(@"^(renodx-dlss5[^\\/]*|renodx-dlss|dlss5-nr[^\\/]*|gitc-uplift|uplift)\.addon(64|32)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex FeederName = new(@"^(dlss5-feed[^\\/]*|[^\\/]*lumenite[^\\/]*)\.addon(64|32)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private sealed record LoadFolder(string Prefix, string Dir, bool Mirror, string? Config);
 
@@ -109,7 +109,7 @@ public static class NrConflicts
             var original = FileHash.OfFile(full);
             bool changed = false;
             foreach (var item in IniDocument.SplitList(doc.Get("ADDON", "LoadFromDllMain")))
-                if (IsManagedName(item) && (a.Remove.Any(r => r.Folder == folder && r.Name.Equals(item, StringComparison.OrdinalIgnoreCase))
+                if (IsManagedName(item, ctx) && (a.Remove.Any(r => r.Folder == folder && r.Name.Equals(item, StringComparison.OrdinalIgnoreCase))
                                             || a.StaleEntries.Any(s => s.Folder == folder && s.Item.Equals(item, StringComparison.OrdinalIgnoreCase))))
                 {
                     changed |= doc.ListRemove("ADDON", "LoadFromDllMain", item);
@@ -126,8 +126,8 @@ public static class NrConflicts
         return plan;
     }
 
-    private static bool IsManagedName(string name) =>
-        name.EndsWith(".addon64", StringComparison.OrdinalIgnoreCase) && (NrName.IsMatch(name) || FeederName.IsMatch(name));
+    private static bool IsManagedName(string name, GameContext ctx) =>
+        name.EndsWith(ctx.Scan.AddonExtension, StringComparison.OrdinalIgnoreCase) && (NrName.IsMatch(name) || FeederName.IsMatch(name));
 
     private static Analysis Analyze(GameContext ctx)
     {
@@ -154,10 +154,10 @@ public static class NrConflicts
         if (!SameDir(ctx.Folder, ctx.Game.Root)) AddMirror(ctx, a, "storage", ctx.Game.Root, "@storage/");
 
         foreach (var folder in a.Folders.Where(f => Directory.Exists(f.Dir)))
-            foreach (var file in Directory.EnumerateFiles(folder.Dir, "*.addon64").OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+            foreach (var file in Directory.EnumerateFiles(folder.Dir, "*" + scan.AddonExtension).OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
             {
                 var name = System.IO.Path.GetFileName(file);
-                if (!name.EndsWith(".addon64", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!name.EndsWith(scan.AddonExtension, StringComparison.OrdinalIgnoreCase)) continue;
                 var rel = folder.Prefix + name;
                 var read = NrAddonInfo.Read(file);
                 bool isNr = read != null || NrName.IsMatch(name), isFeeder = !isNr && FeederName.IsMatch(name);
@@ -180,7 +180,8 @@ public static class NrConflicts
             if (pool.Any(n => n.Is12))
                 a.Keep = pool.Where(n => n.Is12).OrderByDescending(n => n.Version).ThenByDescending(Managed).ThenBy(n => n.Folder.Prefix.Length).First();
             else
-                a.Keep = pool.FirstOrDefault(Managed)
+                a.Keep = pool.FirstOrDefault(n => Managed(n) && GitcUplift.IsAddon(n.Name))
+                         ?? pool.FirstOrDefault(Managed)
                          ?? pool.OrderByDescending(n => n.Version).ThenBy(n => n.Folder.Prefix.Length).First();
             foreach (var n in a.Nr.Where(n => n != a.Keep)) AddRemoval(a, n);
         }
@@ -199,7 +200,7 @@ public static class NrConflicts
             var places = folder.Mirror ? [folder] : a.Folders.Where(f => !f.Mirror).ToList();
             foreach (var item in IniDocument.SplitList(IniDocument.Load(full).Get("ADDON", "LoadFromDllMain")))
             {
-                if (!IsManagedName(item)) continue;
+                if (!IsManagedName(item, ctx)) continue;
                 bool exists = places.Any(p => File.Exists(System.IO.Path.Combine(p.Dir, item)) && !gone.Contains(System.IO.Path.Combine(p.Dir, item)));
                 if (!exists) a.StaleEntries.Add(new(folder, item, !places.Any(p => File.Exists(System.IO.Path.Combine(p.Dir, item)))));
             }
@@ -237,7 +238,7 @@ public static class NrConflicts
                 if (!Directory.Exists(dir) || (File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) return;
             }
             if (!Directory.Exists(dir)) return;
-            bool hasAddons = Directory.EnumerateFiles(dir, "*.addon64").Any();
+            bool hasAddons = Directory.EnumerateFiles(dir, "*" + ctx.Scan.AddonExtension).Any();
             bool hasIni = File.Exists(System.IO.Path.Combine(dir, "ReShade.ini"));
             if (!hasAddons && !hasIni) return;
             if (alias.Length > 0 && !TryRoot(ctx, a, alias, dir)) return;

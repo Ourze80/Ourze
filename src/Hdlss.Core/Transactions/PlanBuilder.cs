@@ -124,6 +124,25 @@ public sealed class PlanBuilder
         return doc;
     }
 
+    /// <summary>Edits of any component already recorded for this INI file.</summary>
+    private IEnumerable<IniEdit> Recorded(string file) =>
+        _state.Components.Values.SelectMany(c => c.IniEdits)
+            .Where(e => string.Equals(PathGuard.Normalize(e.File), file, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The section is not the user's: missing now, or created earlier by HDLSS5 (this plan or a recorded edit).</summary>
+    private bool OwnSection(string file, string section, bool exists) =>
+        !exists || Recorded(file).Concat(_plan.IniEdits.Where(e => string.Equals(e.File, file, StringComparison.OrdinalIgnoreCase)))
+            .Any(e => e.NewSection && string.Equals(e.Section, section, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Takes an item out of a list value; a key (and a section HDLSS5 created) left empty goes too.</summary>
+    public void IniListDrop(string file, string section, string key, string item)
+    {
+        var doc = Ini(file);
+        if (!doc.ListRemove(section, key, item) || !string.IsNullOrWhiteSpace(doc.Get(section, key))) return;
+        doc.Remove(section, key);
+        if (OwnSection(PathGuard.Normalize(file), section, exists: true)) doc.RemoveSectionIfEmpty(section);
+    }
+
     public void IniSet(string file, string section, string key, string value) => Edit(file, section, key, IniEditKind.Set, value);
     public void IniSetIfMissing(string file, string section, string key, string value) => Edit(file, section, key, IniEditKind.SetIfMissing, value);
     public void IniListAdd(string file, string section, string key, string item) => Edit(file, section, key, IniEditKind.ListAdd, item);
@@ -132,7 +151,13 @@ public sealed class PlanBuilder
     {
         var doc = Ini(file);
         var previous = doc.Get(section, key);
-        var edit = new IniEdit { File = PathGuard.Normalize(file), Section = section, Key = key, Kind = kind, Value = value, Previous = previous };
+        var normalized = PathGuard.Normalize(file);
+        var edit = new IniEdit
+        {
+            File = normalized, Section = section, Key = key, Kind = kind, Value = value, Previous = previous,
+            NewSection = section.Length > 0 && OwnSection(normalized, section, doc.HasSection(section)),
+            NewFile = _ini[normalized].OriginalHash == null || Recorded(normalized).Any(e => e.NewFile),
+        };
         switch (kind)
         {
             case IniEditKind.Set:
@@ -173,7 +198,12 @@ public sealed class PlanBuilder
             {
                 if (_plan.Files.Any(p => string.Equals(p.Path, f.Path, StringComparison.OrdinalIgnoreCase)) || WantsFile(f.Path)) continue;
                 var current = FileHash.OfFileOrNull(Full(f.Path));
-                if (!FileHash.Equal(current, f.After)) continue;
+                if (!FileHash.Equal(current, f.After))
+                {
+                    // Changed by the user since install: not deleted, but never left behind in silence.
+                    if (current != null && !FileHash.Equal(current, f.Before) && !AdoptGameChanges) Note(Tx.Get("plan.leftBehind", f.Path));
+                    continue;
+                }
                 _plan.Files.Add(new FileOp { Path = f.Path, NewHash = f.Before, Expected = current, Release = true, Attributes = f.Attributes });
             }
         }

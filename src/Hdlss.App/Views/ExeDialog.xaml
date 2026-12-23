@@ -23,9 +23,12 @@
         <TextBlock Style="{StaticResource Heading}" Margin="0,22,0,8" Text="{Binding [exe.api], Source={x:Static app:Loc.Instance}}" />
         <WrapPanel x:Name="ApiPanel" Margin="0,0,0,6">
             <RadioButton x:Name="ApiAuto" GroupName="api" />
+            <RadioButton x:Name="ApiDx9" GroupName="api" Content="DirectX 9" />
+            <RadioButton x:Name="ApiDx10" GroupName="api" Content="DirectX 10" />
             <RadioButton x:Name="ApiDx11" GroupName="api" Content="DirectX 11" />
             <RadioButton x:Name="ApiDx12" GroupName="api" Content="DirectX 12" />
             <RadioButton x:Name="ApiVulkan" GroupName="api" Content="Vulkan" />
+            <RadioButton x:Name="ApiOpenGl" GroupName="api" Content="OpenGL" />
         </WrapPanel>
         <TextBlock Style="{StaticResource MutedText}"
                    Text="{Binding [exe.apiNote], Source={x:Static app:Loc.Instance}}" />

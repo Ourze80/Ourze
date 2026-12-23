@@ -8,7 +8,7 @@ namespace Hdlss.Core.Components;
 public sealed class FolderScan
 {
     public static readonly string[] ProxyNames = ["dxgi.dll", "winmm.dll", "version.dll", "dbghelp.dll", "d3d12.dll", "wininet.dll", "winhttp.dll"];
-    private static readonly string[] ReShadeNames = [.. ProxyNames, "ReShade64.dll", "d3d11.dll", "dinput8.dll", "opengl32.dll", Vulkan.ReShadeDll];
+    private static readonly string[] ReShadeNames = [.. ProxyNames, "ReShade64.dll", "ReShade32.dll", "d3d9.dll", "d3d10.dll", "d3d11.dll", "dinput8.dll", "opengl32.dll", Vulkan.ReShadeDll, Vulkan.ReShadeDll32];
 
     public List<string> ReShadeLoaders { get; } = [];
     public bool ReShadeSupportsAddons { get; private set; }
@@ -41,13 +41,17 @@ public sealed class FolderScan
         catch (Exception ex) when (ex is UnsafePathException or ArgumentException or NotSupportedException or IOException) { return "?"; }
     }
 
-    public static FolderScan Run(string folder, string gameRoot)
+    /// <summary>Extension of the add-ons ReShade loads in this game: .addon64, or .addon32 in a 32-bit game.</summary>
+    public string AddonExtension { get; private init; } = ".addon64";
+
+    /// <param name="is32">32-bit game: only 32-bit ReShade and add-ons count, the others cannot load there (and the other way round).</param>
+    public static FolderScan Run(string folder, string gameRoot, bool is32 = false)
     {
-        var s = new FolderScan { _folder = folder };
+        var s = new FolderScan { _folder = folder, AddonExtension = is32 ? ".addon32" : ".addon64" };
         foreach (var name in ReShadeNames)
         {
             var path = PathGuard.Resolve(folder, name);
-            if (File.Exists(path) && IsReShade(path)) s.ReShadeLoaders.Add(name);
+            if (File.Exists(path) && IsReShade(path, is32)) s.ReShadeLoaders.Add(name);
         }
         s.ReShadeSupportsAddons = s.ReShadeLoaders.Count == 1
             && PeFile.ContainsAscii(PathGuard.Resolve(folder, s.ReShadeLoaders[0]), "LoadFromDllMain");
@@ -69,7 +73,7 @@ public sealed class FolderScan
         s.AddonFolder = AddonFolderFor(folder, s.AddonPathValue);
         foreach (var dir in new[] { folder, s.AddonFolder is "" or "?" ? folder : PathGuard.Resolve(folder, s.AddonFolder) }.Distinct(StringComparer.OrdinalIgnoreCase))
             if (Directory.Exists(dir))
-                foreach (var file in Directory.EnumerateFiles(dir, "*.addon64"))
+                foreach (var file in Directory.EnumerateFiles(dir, "*" + s.AddonExtension))
                     s.Addons.Add(PathGuard.RelativeTo(folder, file));
 
         s.HasNrModel = File.Exists(PathGuard.Resolve(folder, "nvngx_dlssnr.dll"));
@@ -81,7 +85,7 @@ public sealed class FolderScan
 
     /// <summary>Neural Rendering add-ons not counting the given (managed) relative paths.</summary>
     public IEnumerable<string> NrAddons() =>
-        Addons.Where(a => Regex.IsMatch(Path.GetFileName(a), "renodx-dlss|dlss5|dlssnr|neural|shortfuse", RegexOptions.IgnoreCase)
+        Addons.Where(a => Regex.IsMatch(Path.GetFileName(a), "renodx-dlss|dlss5|dlssnr|neural|shortfuse|^(gitc-)?uplift[.]addon", RegexOptions.IgnoreCase)
                           || IsNrAddon(a));
 
     /// <summary>True when the add-on (relative path) is a DLSS5 NR build, whatever its file name.</summary>
@@ -89,8 +93,11 @@ public sealed class FolderScan
 
     private string _folder = "";
 
-    public static bool IsReShade(string path) =>
-        PeFile.IsPe64(path) && PeFile.Identity(path).Contains("ReShade", StringComparison.OrdinalIgnoreCase);
+    /// <summary>A ReShade DLL, 64-bit or 32-bit.</summary>
+    public static bool IsReShade(string path) => IsReShade(path, false) || IsReShade(path, true);
+
+    public static bool IsReShade(string path, bool is32) =>
+        (is32 ? PeFile.IsPe32(path) : PeFile.IsPe64(path)) && PeFile.Identity(path).Contains("ReShade", StringComparison.OrdinalIgnoreCase);
 
     public static bool IsOptiScaler(string path)
     {

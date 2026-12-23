@@ -87,6 +87,7 @@ public sealed partial class MainViewModel : ObservableObject
         var gpu = await Task.Run(() => Host.Gpu.Value);
         GpuText = gpu.Series == 0 ? gpu.Name : $"{gpu.Name.Replace("NVIDIA GeForce ", "")} · driver {gpu.Driver}";
         await RefreshAsync();
+        await Host.SyncVulkanLoaderAsync(Games.Select(g => g.Game).ToList());
         await maintenance;
     }
 

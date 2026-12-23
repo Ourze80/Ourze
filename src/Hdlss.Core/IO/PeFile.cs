@@ -8,9 +8,19 @@ public sealed class PeFile
 {
     public bool IsPe { get; private init; }
     public bool Is64 { get; private init; }
+    /// <summary>x86 code that runs as a 32-bit process. A .NET "AnyCPU" file has an x86 header but runs as 64-bit: not counted.</summary>
+    public bool Is32 { get; private init; }
+    /// <summary>.NET "AnyCPU": x86 header, 64-bit process.</summary>
+    public bool IsAnyCpu { get; private init; }
     public IReadOnlyList<string> Imports { get; private init; } = [];
 
     public static bool IsPe64(string path) => File.Exists(path) && Read(path, readImports: false).Is64;
+
+    public static bool IsPe32(string path) => File.Exists(path) && Read(path, readImports: false).Is32;
+
+    /// <summary>A program that runs on this PC as a 64-bit or 32-bit process.</summary>
+    public static bool IsProgram(string path) =>
+        File.Exists(path) && Read(path, readImports: false) is var pe && (pe.Is64 || pe.Is32 || pe.IsAnyCpu);
 
     public static PeFile Read(string path, bool readImports = true)
     {
@@ -25,8 +35,8 @@ public sealed class PeFile
             stream.Position = pe;
             if (r.ReadUInt32() != 0x4550) return new PeFile();
             ushort machine = r.ReadUInt16();
-            bool is64 = machine == 0x8664;
-            if (!readImports) return new PeFile { IsPe = true, Is64 = is64 };
+            bool is64 = machine == 0x8664, x86 = machine == 0x14C;
+            if (!readImports && !x86) return new PeFile { IsPe = true, Is64 = is64 };
 
             int sectionCount = r.ReadUInt16();
             stream.Position = pe + 20;
@@ -35,10 +45,13 @@ public sealed class PeFile
             stream.Position = optional;
             int magic = r.ReadUInt16();
             long directories = optional + (magic == 0x20B ? 112 : 96);
-            stream.Position = directories + 1 * 8;
-            uint importRva = r.ReadUInt32();
-            stream.Position = directories + 13 * 8;
-            uint delayRva = r.ReadUInt32();
+            uint Directory(int index)
+            {
+                if (directories + (index + 1) * 8 > Math.Min(optional + optionalSize, stream.Length)) return 0;
+                stream.Position = directories + index * 8;
+                return r.ReadUInt32();
+            }
+            uint importRva = Directory(1), delayRva = Directory(13), clrRva = Directory(14);
 
             var sections = new List<(uint Va, uint Size, uint Raw)>();
             stream.Position = optional + optionalSize;
@@ -55,6 +68,19 @@ public sealed class PeFile
                     if (rva >= s.Va && rva - s.Va < s.Size) return s.Raw + (rva - s.Va);
                 throw new InvalidDataException();
             }
+
+            bool anyCpu = false;
+            if (x86 && clrRva != 0)
+            {
+                // CLR header flags at +16: ILONLY (1) without 32BITREQUIRED (2) is AnyCPU.
+                try
+                {
+                    stream.Position = Offset(clrRva) + 16;
+                    anyCpu = (r.ReadUInt32() & 3) == 1;
+                }
+                catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException) { }
+            }
+            if (!readImports) return new PeFile { IsPe = true, Is32 = x86 && !anyCpu, IsAnyCpu = anyCpu };
 
             var imports = new List<string>();
             // Regular imports (20-byte descriptors, name at +12) and delay-load imports (32-byte, name at +4).
@@ -74,7 +100,7 @@ public sealed class PeFile
                     imports.Add(Encoding.ASCII.GetString(bytes.ToArray()).ToLowerInvariant());
                 }
             }
-            return new PeFile { IsPe = true, Is64 = is64, Imports = imports };
+            return new PeFile { IsPe = true, Is64 = is64, Is32 = x86 && !anyCpu, IsAnyCpu = anyCpu, Imports = imports };
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or EndOfStreamException or UnauthorizedAccessException)
         {

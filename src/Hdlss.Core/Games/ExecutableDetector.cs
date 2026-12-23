@@ -16,6 +16,22 @@ public static partial class ExecutableDetector
 
     public static bool IsServiceExecutable(string path) => ServiceExe().IsMatch(Path.GetFileName(path));
 
+    /// <summary>
+    /// True when the game runs as a 32-bit process. A small 32-bit starter of a game whose real
+    /// executable (64-bit) sits in the mod folder does not count.
+    /// </summary>
+    public static bool RunsAs32(Game game)
+    {
+        if (!PeFile.IsPe32(game.Exe) || XboxLibrary.IsDeclaredX64(game, game.Exe)) return false;
+        if (game.ModFolder == null || string.Equals(Path.GetFullPath(game.ModFolder), game.ExeFolder, StringComparison.OrdinalIgnoreCase)) return true;
+        var inside = SafeFiles(game.ModFolder, "*.exe").Where(f => !IsServiceExecutable(f)).OrderByDescending(Size).FirstOrDefault();
+        return inside == null || !PeFile.IsPe64(inside);
+    }
+
+    /// <summary>64-bit (or otherwise accepted) executables first, exactly as before; 32-bit ones only when there is none.</summary>
+    public static (string Exe, bool Certain) PickGame(string root, Func<string, bool> accept64) =>
+        Pick(root, accept64) is { Exe.Length: > 0 } pick ? pick : Pick(root, PeFile.IsProgram);
+
     /// <summary>x64 executables under the game root, breadth-first, at most 6 levels deep.</summary>
     public static List<string> Candidates(string root, int maxDepth = 6, int limit = 400, Func<string, bool>? accept = null)
     {
@@ -47,7 +63,8 @@ public static partial class ExecutableDetector
     {
         var all = Candidates(root, accept: accept);
         var shipping = all.Where(f => f.Contains(@"\Binaries\Win64\", StringComparison.OrdinalIgnoreCase)
-                                   || f.Contains(@"\Binaries\WinGDK\", StringComparison.OrdinalIgnoreCase)).ToList();
+                                   || f.Contains(@"\Binaries\WinGDK\", StringComparison.OrdinalIgnoreCase)
+                                   || f.Contains(@"\Binaries\Win32\", StringComparison.OrdinalIgnoreCase) && PeFile.IsPe32(f)).ToList();
         if (shipping.Count == 1) return (shipping[0], true);
         var named = shipping.Where(f => Path.GetFileNameWithoutExtension(f).EndsWith("-Shipping", StringComparison.OrdinalIgnoreCase)).ToList();
         if (named.Count == 1) return (named[0], true);
@@ -60,7 +77,7 @@ public static partial class ExecutableDetector
     }
 
     private static bool InUnrealBinaries(string path) =>
-        Regex.IsMatch(path.Replace('/', '\\').TrimEnd('\\') + "\\", @"\\Binaries\\(Win64|WinGDK)\\$", RegexOptions.IgnoreCase);
+        Regex.IsMatch(path.Replace('/', '\\').TrimEnd('\\') + "\\", @"\\Binaries\\(Win64|WinGDK|Win32)\\$", RegexOptions.IgnoreCase);
 
     /// <summary>
     /// The single Unreal project folder of an install (a top-level folder with Content\Paks,
@@ -143,8 +160,14 @@ public static partial class ExecutableDetector
         // starts from a launcher stub (Unreal: <Project>/Binaries/Win64).
         string[] folders = modFolder != null ? [Path.GetDirectoryName(exe)!, modFolder] : [Path.GetDirectoryName(exe)!];
         bool agility = folders.Any(f => File.Exists(Path.Combine(f, "D3D12Core.dll")) || File.Exists(Path.Combine(f, "D3D12", "D3D12Core.dll")));
-        var api = ClassifyApi(PeFile.Read(exe).Imports, agility, out certain);
-        return api == GraphicsApi.Unknown && folders.Any(VulkanOnlyRuntime) ? GraphicsApi.Vulkan : api;
+        var pe = PeFile.Read(exe);
+        var api = ClassifyApi(pe.Imports, agility, out certain);
+        // 64-bit games that import only d3d9/opengl32 often load DirectX 11/12 at run time: a guess, not a fact.
+        if (api.IsLegacy() && pe.Is64) certain = false;
+        if ((api == GraphicsApi.Unknown || api.IsLegacy()) && folders.Any(VulkanOnlyRuntime)) { certain = false; return GraphicsApi.Vulkan; }
+        // Unity players link opengl32/d3d9 but choose the renderer (usually DirectX 11) at run time: ask rather than guess wrong.
+        if (api.IsLegacy() && Directory.Exists(Path.ChangeExtension(exe, null) + "_Data")) { certain = false; return GraphicsApi.Unknown; }
+        return api;
     }
 
     /// <summary>
@@ -181,7 +204,11 @@ public static partial class ExecutableDetector
         if (dx12 && !vk) return GraphicsApi.DX12;            // DX11 is often imported only for tooling/video
         if (agility && !vk) return GraphicsApi.DX12;
         if (vk && !dx12 && !dx11) return GraphicsApi.Vulkan;
-        return GraphicsApi.Unknown;
+        if (vk) return GraphicsApi.Unknown;
+        // Older APIs, only when nothing newer is imported.
+        bool dx10 = imports.Any(i => i.StartsWith("d3d10", StringComparison.OrdinalIgnoreCase)), dx9 = imports.Contains("d3d9.dll"), gl = imports.Contains("opengl32.dll");
+        certain = (dx10 ? 1 : 0) + (dx9 ? 1 : 0) + (gl ? 1 : 0) == 1;
+        return dx10 ? GraphicsApi.DX10 : dx9 ? GraphicsApi.DX9 : gl ? GraphicsApi.OpenGL : GraphicsApi.Unknown;
     }
 
     private static string ScanMarker(string file)

@@ -104,7 +104,8 @@ public sealed partial class GameLibrary(AppSettings settings, Log log)
         var profile = settings.Profile(game.Id);
         if (game.HasExe && game.Store == GameStore.Manual) { ResolveModFolder(game, profile); DetectEngine(game); return; }
         if (game.ProtectedReason != null) return; // WindowsApps: not readable, nothing to resolve
-        Func<string, bool> accept = f => PeFile.IsPe64(f) || XboxLibrary.IsDeclaredX64(game, f);
+        Func<string, bool> accept64 = f => PeFile.IsPe64(f) || XboxLibrary.IsDeclaredX64(game, f);
+        Func<string, bool> accept = f => PeFile.IsProgram(f) || XboxLibrary.IsDeclaredX64(game, f);
         if (!string.IsNullOrEmpty(profile.Target))
         {
             try
@@ -113,7 +114,7 @@ public sealed partial class GameLibrary(AppSettings settings, Log log)
                 if (File.Exists(full) && accept(full))
                 {
                     game.Exe = full;
-                    MigrateToolTarget(game, profile, accept);
+                    MigrateToolTarget(game, profile, accept64);
                 }
                 else game.Warnings.Add(Tx.Get("game.warn.exeMissing"));
             }
@@ -121,9 +122,11 @@ public sealed partial class GameLibrary(AppSettings settings, Log log)
         }
         if (!game.HasExe)
         {
-            var (exe, certain) = ExecutableDetector.Pick(game.Root, accept);
-            // Epic/GOG declare their executable: trust it over a size-based guess.
-            if (!certain && game.DeclaredExe is { } declared && File.Exists(declared) && PathGuard.IsUnder(declared, game.Root) && accept(declared))
+            var (exe, certain) = ExecutableDetector.PickGame(game.Root, accept64);
+            // Epic/GOG declare their executable: trust it over a size-based guess (a 32-bit one never over a 64-bit
+            // pick: it is usually just the launcher).
+            if (!certain && game.DeclaredExe is { } declared && File.Exists(declared) && PathGuard.IsUnder(declared, game.Root)
+                && (accept64(declared) || accept(declared) && (exe.Length == 0 || !accept64(exe))))
                 (exe, certain) = (declared, true);
             game.Exe = exe;
             if (exe.Length == 0) game.Warnings.Add(Tx.Get("game.warn.noExe"));
@@ -142,10 +145,10 @@ public sealed partial class GameLibrary(AppSettings settings, Log log)
     /// switch to it silently: same folder, same managed state, working launch. Otherwise the user's
     /// choice is kept as is.
     /// </summary>
-    private void MigrateToolTarget(Game game, GameProfile profile, Func<string, bool> accept)
+    private void MigrateToolTarget(Game game, GameProfile profile, Func<string, bool> accept64)
     {
         if (!ExecutableDetector.IsServiceExecutable(game.Exe)) return;
-        var (pick, _) = ExecutableDetector.Pick(game.Root, accept);
+        var (pick, _) = ExecutableDetector.PickGame(game.Root, accept64);
         if (pick.Length == 0 || string.Equals(pick, game.Exe, StringComparison.OrdinalIgnoreCase)) return;
         var toolFolder = Path.GetDirectoryName(game.Exe)!;
         var pickFolder = ExecutableDetector.ModFolderFor(game.Root, pick) ?? Path.GetDirectoryName(pick)!;
@@ -235,7 +238,7 @@ public sealed partial class GameLibrary(AppSettings settings, Log log)
     {
         var path = Path.GetFullPath(exe);
         if (!File.Exists(path) || !path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) throw new HdlssException(Tx.Get("game.chooseExe"));
-        if (!PeFile.IsPe64(path)) throw new HdlssException(Tx.Get("game.notX64"));
+        if (!PeFile.IsProgram(path)) throw new HdlssException(Tx.Get("game.notX64"));
         var id = "manual-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant())))[..20].ToLowerInvariant();
         return new Game
         {
@@ -246,7 +249,7 @@ public sealed partial class GameLibrary(AppSettings settings, Log log)
     }
 
     /// <summary>For Unreal layouts (…/Project/Binaries/Win64/x.exe) the root is the install folder.</summary>
-    private static readonly HashSet<string> BinFolders = new(StringComparer.OrdinalIgnoreCase) { "bin", "bin64", "x64", "binaries" };
+    private static readonly HashSet<string> BinFolders = new(StringComparer.OrdinalIgnoreCase) { "bin", "bin64", "bin32", "x64", "x86", "binaries" };
 
     public static string ManualRoot(string exe)
     {
@@ -254,7 +257,7 @@ public sealed partial class GameLibrary(AppSettings settings, Log log)
         // <game>/bin/game.exe with the game's own DLLs beside "bin" (e.g. <game>/ngx): the game is the folder above.
         // Never a drive root, where the folder above would hold other games.
         if (BinFolders.Contains(local.Name) && local.Parent is { Parent: not null } above) return above.FullName;
-        if (local.Name is not ("Win64" or "WinGDK") || local.Parent?.Name != "Binaries" || local.Parent.Parent == null) return local.FullName;
+        if (local.Name is not ("Win64" or "WinGDK" or "Win32") || local.Parent?.Name != "Binaries" || local.Parent.Parent == null) return local.FullName;
         var project = local.Parent.Parent;
         var install = project.Parent;
         if (install != null && Directory.Exists(Path.Combine(install.FullName, "Engine"))) return install.FullName;

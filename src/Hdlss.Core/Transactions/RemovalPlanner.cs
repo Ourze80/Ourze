@@ -48,7 +48,9 @@ public static class RemovalPlanner
                 switch (e.Kind)
                 {
                     case IniEditKind.ListAdd:
-                        doc.ListRemove(e.Section, e.Key, e.Value);
+                        // A key that did not exist before is not left behind empty.
+                        if (doc.ListRemove(e.Section, e.Key, e.Value) && (e.Previous == null || e.NewSection) && string.IsNullOrWhiteSpace(doc.Get(e.Section, e.Key)))
+                            doc.Remove(e.Section, e.Key);
                         break;
                     case IniEditKind.Set or IniEditKind.SetIfMissing when current == e.Value:
                         if (e.Previous == null || e.Kind == IniEditKind.SetIfMissing) doc.Remove(e.Section, e.Key);
@@ -59,6 +61,14 @@ public static class RemovalPlanner
                         continue;
                 }
                 plan.IniEdits.Add(e);
+            }
+            // Sections and files HDLSS5 created are not left behind empty.
+            foreach (var section in group.Where(e => e.NewSection).Select(e => e.Section).Distinct(StringComparer.OrdinalIgnoreCase))
+                doc.RemoveSectionIfEmpty(section);
+            if (doc.IsBlank && group.Any(e => e.NewFile))
+            {
+                plan.Files.Add(new FileOp { Path = PathGuard.Normalize(group.Key), NewHash = null, Expected = original, IsConfig = true });
+                continue;
             }
             var bytes = doc.ToBytes();
             if (FileHash.Equal(FileHash.OfBytes(bytes), original)) continue;
@@ -85,6 +95,7 @@ public static class RemovalPlanner
             if (e.Kind == IniEditKind.ListAdd) doc.ListRemove(e.Section, e.Key, e.Value);
             else if (e.Previous == null || e.Kind == IniEditKind.SetIfMissing) doc.Remove(e.Section, e.Key);
             else doc.Set(e.Section, e.Key, e.Previous);
+            if (e.NewSection) doc.RemoveSectionIfEmpty(e.Section);
         }
         return FileHash.Equal(FileHash.OfBytes(doc.ToBytes()), f.After);
     }

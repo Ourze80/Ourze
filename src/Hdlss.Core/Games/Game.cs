@@ -2,7 +2,19 @@ namespace Hdlss.Core.Games;
 
 public enum GameStore { Steam, Xbox, Manual, Epic, Gog }
 
-public enum GraphicsApi { Unknown, DX11, DX12, Vulkan }
+public enum GraphicsApi { Unknown, DX11, DX12, Vulkan, DX9, DX10, OpenGL }
+
+public static class GraphicsApis
+{
+    public static string Label(this GraphicsApi api) => api switch
+    {
+        GraphicsApi.DX9 => "DirectX 9", GraphicsApi.DX10 => "DirectX 10", GraphicsApi.DX11 => "DirectX 11", GraphicsApi.DX12 => "DirectX 12",
+        GraphicsApi.OpenGL => "OpenGL", GraphicsApi.Vulkan => "Vulkan", _ => "?",
+    };
+
+    /// <summary>DirectX 9/10 and OpenGL: only ReShade and GITC Uplift work there.</summary>
+    public static bool IsLegacy(this GraphicsApi api) => api is GraphicsApi.DX9 or GraphicsApi.DX10 or GraphicsApi.OpenGL;
+}
 
 public enum EngineKind { Unknown, Unreal4, Unreal5, UnrealUnverified }
 

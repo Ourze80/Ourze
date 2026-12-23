@@ -151,6 +151,7 @@ public sealed partial class GameDetailViewModel : ObservableObject
 
     public async Task ReloadAsync()
     {
+        if (Main.Host.Components.TakeNotice(Game.Id) is { } notice) Dialogs.Error(notice, Loc.T("vk.notice.title"));
         Loading = true;
         Error = null;
         Chips.Clear();
@@ -182,8 +183,9 @@ public sealed partial class GameDetailViewModel : ObservableObject
             Context = ctx;
             Recommendation = recommendation;
             ExeText = Game.ModFolder == null ? Game.Exe : Loc.F("gd.exeText", Game.Exe, Game.Folder);
-            Chips.Add(ctx.Api switch { GraphicsApi.DX11 => "DirectX 11", GraphicsApi.DX12 => "DirectX 12", GraphicsApi.Vulkan => "Vulkan", _ => Loc.T("gd.api.unknown") }
-                      + (host.Settings.Profile(Game.Id).ApiOverride != null ? Loc.T("gd.api.manual") : ctx.Api != GraphicsApi.Unknown && !ctx.ApiCertain ? Loc.T("gd.api.probable") : ""));
+            Chips.Add((ctx.Api == GraphicsApi.Unknown ? Loc.T("gd.api.unknown") : ctx.Api.Label())
+                      + (host.Settings.Profile(Game.Id).ApiOverride != null ? Loc.T("gd.api.manual") : ctx.Api != GraphicsApi.Unknown && !ctx.ApiCertain ? Loc.T("gd.api.probable") : "")
+                      + (ctx.Is32 ? Loc.T("gd.api.bits32") : ""));
             Chips.Add(recommendation.HasNativeDlss ? Loc.T("gd.dlss.yes") : Loc.T("gd.dlss.no"));
             if (Game.Engine != EngineKind.Unknown) Chips.Add(Game.Engine == EngineKind.Unreal5 ? "Unreal Engine 5" : Game.Engine == EngineKind.Unreal4 ? "Unreal Engine 4" : "Unreal");
             Warnings.Clear();
@@ -385,18 +387,22 @@ public sealed partial class GameDetailViewModel : ObservableObject
     /// <summary>The ReShade variant that fits this game.</summary>
     private bool HasNativeDx12Dlss => Context?.Api == GraphicsApi.DX12 && Recommendation?.HasNativeDlss == true;
     /// <summary>RenoDX NR without native DLSS: only with an imported DLSS5 NR 12 (the advisor then recommends Native).</summary>
-    private bool ViaLecram12 => !HasNativeDx12Dlss && Recommendation?.Path == NrPath.Native;
-    private NrPath ReShadePath => Context == null || HasNativeDx12Dlss || ViaLecram12 ? NrPath.Native : NrPath.Feeder;
+    private bool ViaLecram12 => !HasNativeDx12Dlss && !ViaGitc && !ViaGitcDefault && Recommendation?.Path == NrPath.Native;
+    /// <summary>GITC Uplift as the default variant (no DLSS for Lecram 10.8, no imported 12.x).</summary>
+    private bool ViaGitcDefault => Context != null && !ViaGitc && RenoDxNrComponent.PrefersGitc(Context) && Recommendation?.Path == NrPath.Native;
+    /// <summary>32-bit game or DirectX 9/10 / OpenGL: ReShade + GITC Uplift is the only path.</summary>
+    private bool ViaGitc => Context != null && RenoDxNrComponent.OnlyGitc(Context);
+    private NrPath ReShadePath => Context == null || HasNativeDx12Dlss || ViaGitc || ViaGitcDefault || ViaLecram12 ? NrPath.Native : NrPath.Feeder;
 
     public string ReShadeDescription => ReShadePath == NrPath.Native
-        ? Loc.T(ViaLecram12 ? "gd.desc.nr12" : "gd.desc.native")
+        ? Loc.T(ViaGitc ? "gd.desc.gitc" : ViaGitcDefault ? "gd.desc.gitcRec" : ViaLecram12 ? "gd.desc.nr12" : "gd.desc.native")
         : Loc.T("gd.desc.feeder");
     public string OptiDescription => Loc.T("gd.desc.opti");
 
     private string MethodExplanation => Method == NrMethod.OptiScaler
         ? Loc.T("gd.expl.opti")
         : ReShadePath == NrPath.Native
-            ? Loc.T(ViaLecram12 ? "gd.expl.nr12" : "gd.expl.native")
+            ? Loc.T(ViaGitc ? "gd.expl.gitc" : ViaGitcDefault ? "gd.expl.gitcRec" : ViaLecram12 ? "gd.expl.nr12" : "gd.expl.native")
             : Loc.T("gd.expl.feeder");
 
     partial void OnMethodChanged(NrMethod value)
@@ -424,7 +430,8 @@ public sealed partial class GameDetailViewModel : ObservableObject
     private static readonly Dictionary<GameTab, string[]> TabIds = new()
     {
         [GameTab.ReShade] = [ReShadeComponent.ComponentId, RenoDxNrComponent.ComponentId, FeederComponent.ComponentId,
-                             RenoDxHdrComponent.ComponentId, MfgUnlockComponent.ComponentId, "fx-lilium", "fx-cas"],
+                             RenoDxHdrComponent.ComponentId, MfgUnlockComponent.ComponentId, "fx-lilium", "fx-cas",
+                             ReShadeAddonComponent.ComponentId],
         [GameTab.OptiScaler] = [OptiScalerComponent.ComponentId],
         // The NR model is a DLL shared by both ways of running DLSS 5 (ReShade add-ons and OptiScaler F5).
         [GameTab.Dll] = [NrModelComponent.ComponentId, DlssUpdateComponent.ComponentId, StreamlineComponent.ComponentId],
@@ -750,6 +757,12 @@ public sealed partial class GameDetailViewModel : ObservableObject
             Game.Exe = "";
             Game.Warnings.Clear();
             await ReloadAsync();
+            // The Vulkan loader entry lists the game's executables (app_keys): bring it in step now.
+            if (Context is { } ctx)
+            {
+                await Task.Run(() => Main.Host.Components.SyncVulkanLoader(ctx));
+                if (Main.Host.Components.TakeNotice(Game.Id) is { } notice) Dialogs.Error(notice, Loc.T("vk.notice.title"));
+            }
         }
     }
 

@@ -6,6 +6,9 @@ public sealed record ReleaseAsset(string Name, string Url, string? Sha256, long 
 
 public sealed record GitHubRelease(string Tag, bool Draft, bool Prerelease, DateTime Published, IReadOnlyList<ReleaseAsset> Assets)
 {
+    /// <summary>Title of the release.</summary>
+    public string Name { get; init; } = "";
+
     public static List<GitHubRelease> ParseList(JsonElement array) => array.EnumerateArray().Select(Parse).ToList();
 
     public static GitHubRelease Parse(JsonElement r)
@@ -22,7 +25,10 @@ public sealed record GitHubRelease(string Tag, bool Draft, bool Prerelease, Date
         DateTime.TryParse(r.TryGetProperty("published_at", out var p) ? p.GetString() : null, out var published);
         return new GitHubRelease(r.GetProperty("tag_name").GetString() ?? "",
             r.TryGetProperty("draft", out var dr) && dr.GetBoolean(),
-            r.TryGetProperty("prerelease", out var pr) && pr.GetBoolean(), published, assets);
+            r.TryGetProperty("prerelease", out var pr) && pr.GetBoolean(), published, assets)
+        {
+            Name = r.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() ?? "" : "",
+        };
     }
 
     /// <summary>The asset must be served from this repository's release downloads.</summary>

@@ -100,6 +100,8 @@ public sealed class NrModelComponent : ComponentBase
 
     protected override void CheckBlockers(GameContext ctx, List<string> blockers)
     {
+        // DirectX 9/10 and OpenGL: only GITC Uplift does DLSS 5 there, and it keeps the model in its own folder.
+        if (ctx.LegacyApi) { blockers.Add(Tx.Get("nrm.block.legacyApi", Name, ctx.Api.Label())); return; }
         NrRules.CheckGpu(ctx, blockers);
         var owner = ctx.State.OwnerOf("nvngx_dlssnr.dll");
         if (owner != null && owner != Id) blockers.Add(Tx.Get("nrm.block.together", ComponentCatalog.NameOf(owner)));
@@ -108,6 +110,7 @@ public sealed class NrModelComponent : ComponentBase
     public override Task<ChangePlan> PlanInstallAsync(GameContext ctx, IReadOnlyDictionary<string, string> options,
         IProgress<OperationProgress>? progress, CancellationToken cancel)
     {
+        if (ctx.LegacyApi) throw new BlockedException(Tx.Get("nrm.block.legacyApi", Name, ctx.Api.Label()));
         var file = NrRules.ModelFile(ctx, out var model);
         var plan = ctx.NewPlan(this, model.Label);
         plan.AddFile("nvngx_dlssnr.dll", file);
@@ -144,13 +147,73 @@ public sealed class RenoDxNrComponent : ComponentBase
         get
         {
             var choices = new List<(string, string)> { ("lecram", Tx.Get("rdx.opt.lecram")) };
-            var imported = NrAddonLibrary.Current?.Newest;
+            var packages = NrAddonLibrary.Current?.Packages ?? [];
+            var imported = packages.Count > 0 ? packages[0] : null;
             // The installed 12.x stays selectable by its label even when nothing is imported (manual copy).
             if (imported != null) choices.Add((Variant12, imported.Label));
             else if (_installed12Label != null) choices.Add((Variant12, _installed12Label));
+            // Older imported versions stay selectable next to the newest one (a stable beside an alpha).
+            foreach (var older in packages.Skip(1)) choices.Add((VariantFor(older), older.Label));
             choices.Add(("shortfuse", "ShortFuse 2026-10-16"));
+            choices.Add((GitcUplift.Variant, Tx.Get("rdx.opt.gitc")));
             return [new("variant", Tx.Get("rdx.opt.variant"), choices, imported != null ? Variant12 : "lecram")];
         }
+    }
+
+    public override bool Supports32Bit => true;   // only the GITC Uplift variant, see OnlyGitc
+
+    /// <summary>32-bit games and DirectX 9/10 / OpenGL: of all variants only GITC Uplift works there.</summary>
+    public static bool OnlyGitc(GameContext ctx) => ctx.Is32 || ctx.LegacyApi;
+
+    /// <summary>GITC Uplift is the default variant: the only one, or no imported 12.x and no DLSS for Lecram 10.8 to build on.</summary>
+    public static bool PrefersGitc(GameContext ctx) => OnlyGitc(ctx)
+        || ComponentCatalog.Get(ComponentId).Options[0].Default == "lecram"
+        && !(ctx.Api is GraphicsApi.DX12 or GraphicsApi.Vulkan && ctx.HasNativeDlss);
+
+    /// <summary>
+    /// The default is a variant that can work on this game: an imported 12.x, Lecram 10.8 where the game has the
+    /// DLSS it builds on (DX12, native Vulkan DLSS), GITC Uplift everywhere else.
+    /// </summary>
+    public override IReadOnlyList<ComponentOption> OptionsFor(GameContext ctx)
+    {
+        var option = Options[0];
+        var only = OnlyGitc(ctx);
+        var gitc = PrefersGitc(ctx);
+        var choices = option.Choices.Where(c => !only || c.Value == GitcUplift.Variant)
+            .Select(c => !gitc ? c
+                : c.Value == GitcUplift.Variant ? (c.Value, Tx.Get("rdx.opt.gitcRec"))
+                : c.Value == "lecram" ? (c.Value, "Lecram 10.8") : c).ToList();
+        var fallback = gitc ? GitcUplift.Variant : option.Default;
+        // Installed without a recorded choice (one-click install of earlier versions): show what is installed.
+        if (ctx.State.Get(ComponentId) is { } record && !record.Meta.ContainsKey("variant") && VariantOf(record.Version) is { } installed
+            && choices.Any(c => c.Item1 == installed)) fallback = installed;
+        return [option with { Choices = choices, Default = fallback }];
+    }
+
+    internal static string VariantOf(string version) =>
+        version.StartsWith(GitcUplift.Product, StringComparison.Ordinal) ? GitcUplift.Variant
+        : version.StartsWith("Lecram 10.", StringComparison.Ordinal) ? "lecram"
+        : version.StartsWith("ShortFuse", StringComparison.Ordinal) ? "shortfuse"
+        : version.StartsWith("Lecram ", StringComparison.Ordinal) ? Variant12
+        // Labels of earlier releases ("8.5-model (precedente)", "RenoDX NR 8.5"): an existing install is never moved to another variant.
+        : "lecram";
+
+    /// <summary>Option value of an imported package that is not the newest: "lecram12@15.6.76".</summary>
+    public static string VariantFor(NrAddonPackage package) => $"{Variant12}@{NrAddonInfo.Format(package.Version)}";
+
+    /// <summary>True for the newest imported 12.x ("lecram12") and for a pinned one ("lecram12@15.6.76").</summary>
+    public static bool Is12(string? variant) =>
+        variant == Variant12 || (variant?.StartsWith(Variant12 + "@", StringComparison.Ordinal) ?? false);
+
+    /// <summary>The package a variant names: the pinned version when it is still imported, otherwise the newest.</summary>
+    public static NrAddonPackage? PackageFor(NrAddonLibrary library, string? variant)
+    {
+        if (variant != null && variant.StartsWith(Variant12 + "@", StringComparison.Ordinal))
+        {
+            var wanted = variant[(Variant12.Length + 1)..];
+            if (library.Packages.FirstOrDefault(p => NrAddonInfo.Format(p.Version) == wanted) is { } pinned) return pinned;
+        }
+        return library.Newest;
     }
 
     public static string VariantLabel(string? hash) => hash?.ToLowerInvariant() switch
@@ -172,24 +235,26 @@ public sealed class RenoDxNrComponent : ComponentBase
     /// <summary>The NR add-on in the folder: RenoDX-named, or any DLSS5 NR build whatever its name.</summary>
     private static string? FindAddon(GameContext ctx) =>
         ctx.Scan.Addons.FirstOrDefault(a => Path.GetFileName(a).StartsWith("renodx-dlss", StringComparison.OrdinalIgnoreCase))
-        ?? ctx.Scan.Addons.FirstOrDefault(ctx.Scan.IsNrAddon);
+        ?? ctx.Scan.Addons.FirstOrDefault(ctx.Scan.IsNrAddon)
+        ?? ctx.Scan.Addons.FirstOrDefault(GitcUplift.IsAddon);
 
     protected override ComponentStatus? DetectExternal(GameContext ctx)
     {
         var addon = FindAddon(ctx);
         return addon == null ? null
-            : new ComponentStatus(ComponentStatusKind.External, Tx.Get("rdx.status.external", addon, AddonLabel(PathGuard.Resolve(ctx.Folder, addon))));
+            : new ComponentStatus(ComponentStatusKind.External, Tx.Get("rdx.status.external", addon,
+                GitcUplift.IsAddon(addon) ? GitcUplift.Product + " (ghostinthecamera)" : AddonLabel(PathGuard.Resolve(ctx.Folder, addon))));
     }
 
-    private static bool Installed12(GameContext ctx) => ctx.State.Get(ComponentId)?.Meta.GetValueOrDefault("variant") == Variant12;
+    private static bool Installed12(GameContext ctx) => Is12(ctx.State.Get(ComponentId)?.Meta.GetValueOrDefault("variant"));
 
     protected override void CheckBlockers(GameContext ctx, List<string> blockers)
     {
         NrRules.CheckGpu(ctx, blockers);
         NrRules.CheckSingleInjector(ctx, Id, blockers);
-        // With a 12.x package available the DX check moves to the plan: it only applies to 10.8 / ShortFuse.
-        if (ctx.Api != GraphicsApi.DX12 && ctx.Api != GraphicsApi.Vulkan && !Installed12(ctx) && ctx.Services.NrAddons.Newest == null)
-            blockers.Add(Tx.Get("rdx.block.dx"));
+        // The DirectX check is in the plan: it only applies to 10.8 / ShortFuse, not to 12.x or GITC Uplift.
+        if (ctx.State.Get(Id)?.Meta.GetValueOrDefault("variant") == GitcUplift.Variant)
+            blockers.AddRange(GitcUplift.ReShadeBlockers(ctx));
         if (ctx.Installed(ReShadeComponent.ComponentId) && !ctx.Scan.ReShadeSupportsAddons && ctx.Api != GraphicsApi.Vulkan)
             blockers.Add(Tx.Get("rdx.block.noEarly"));
         if (Installed12(ctx)) blockers.AddRange(Lecram12Blockers(ctx));
@@ -213,10 +278,17 @@ public sealed class RenoDxNrComponent : ComponentBase
 
     public override Task<string?> LatestVersionAsync(GameContext ctx, IReadOnlyDictionary<string, string> options, CancellationToken cancel)
     {
-        var variant = Option(options, "variant");
-        if (variant == Variant12)
-            return Task.FromResult(ctx.Services.NrAddons.Newest is { } p ? $"{p.Label} · {NrModels.ForGpu(ctx.Gpu).Label}" : null);
+        var variant = Option(ctx, options, "variant");
+        if (variant == GitcUplift.Variant) return LatestGitcAsync(ctx, cancel);
+        if (Is12(variant))
+            return Task.FromResult(PackageFor(ctx.Services.NrAddons, variant) is { } p ? $"{p.Label} · {NrModels.ForGpu(ctx.Gpu).Label}" : null);
         return Task.FromResult<string?>($"{VariantLabel(variant == "shortfuse" ? ShortFuseHash : LecramHash)} · {NrModels.ForGpu(ctx.Gpu).Label}");
+    }
+
+    private static async Task<string?> LatestGitcAsync(GameContext ctx, CancellationToken cancel)
+    {
+        var (release, _) = await GitcUplift.FindReleaseAsync(ctx, cancel);
+        return $"{GitcUplift.Label(release.Tag)} · {NrModels.ForGpu(ctx.Gpu).Label}";
     }
 
     /// <summary>Add-on variant and NR model read from the files in the game folder.</summary>
@@ -244,11 +316,18 @@ public sealed class RenoDxNrComponent : ComponentBase
     public override Task<ChangePlan> PlanInstallAsync(GameContext ctx, IReadOnlyDictionary<string, string> options,
         IProgress<OperationProgress>? progress, CancellationToken cancel)
     {
-        var variant = Option(options, "variant");
-        if (variant == Variant12)
+        var variant = Option(ctx, options, "variant");
+        if (variant != GitcUplift.Variant && OnlyGitc(ctx))
+            throw new BlockedException(Tx.Get("rdx.block.onlyGitc", ctx.Is32 ? Tx.Get("game.bits32") : ctx.Api.Label()));
+        if (variant == GitcUplift.Variant)
+        {
+            var gitcModel = NrRules.ModelFile(ctx, out var gitcNr);
+            return GitcUplift.PlanAsync(ctx, this, gitcModel, gitcNr, progress, cancel);
+        }
+        if (Is12(variant))
         {
             var model12 = NrRules.ModelFile(ctx, out var nr12);
-            return Task.FromResult(Plan12(ctx, model12, nr12));
+            return Task.FromResult(Plan12(ctx, model12, nr12, variant));
         }
         if (ctx.Api != GraphicsApi.DX12 && ctx.Api != GraphicsApi.Vulkan)
             throw new BlockedException(Tx.Get(ctx.Services.NrAddons.Newest != null ? "rdx.block.dxLecram12" : "rdx.block.dx"));
@@ -259,37 +338,63 @@ public sealed class RenoDxNrComponent : ComponentBase
         var model = NrRules.ModelFile(ctx, out var nr);
 
         var plan = ctx.NewPlan(this, $"{VariantLabel(hash)} · {nr.Label}");
+        plan.Meta("variant", variant);
         plan.AddFile(NrRules.AddonPath(ctx, AddonName), source);
         plan.AddFile("nvngx_dlssnr.dll", model);
         DropListed(plan, ctx, NrAddonPackage.Addon64); // switching back from 12.x: the plan releases its files
+        DropGitc(plan, ctx);
         plan.IniListAdd(ctx.Scan.ReShadeConfig, "ADDON", "LoadFromDllMain", AddonName);
         plan.Note(Tx.Get("rdx.note"));
         return Task.FromResult(plan.Build());
     }
 
-    internal ChangePlan Plan12(GameContext ctx, string model, NrModel nr)
+    internal ChangePlan Plan12(GameContext ctx, string model, NrModel nr, string? variant = null)
     {
-        var package = ctx.Services.NrAddons.Newest ?? throw new HdlssException(Tx.Get("rdx.err.noImported"));
+        var package = PackageFor(ctx.Services.NrAddons, variant) ?? throw new HdlssException(Tx.Get("rdx.err.noImported"));
         var blockers = Lecram12Blockers(ctx);
         if (blockers.Count > 0) throw new BlockedException(string.Join("\n", blockers));
 
         var plan = ctx.NewPlan(this, $"{package.Label} · {nr.Label}");
+        plan.Meta("variant", variant ?? Variant12);
         foreach (var (relative, source) in package.Files())
             plan.AddFile(NrRules.AddonPath(ctx, relative), source);
         plan.AddFile("nvngx_dlssnr.dll", model);
         // The older renodx-dlss5.addon64 HDLSS wrote is not wanted any more: PlanBuilder.Build releases it
         // (back to the original) and its early-load entry is dropped here.
         DropListed(plan, ctx, AddonName);
+        DropGitc(plan, ctx);
         plan.IniListAdd(ctx.Scan.ReShadeConfig, "ADDON", "LoadFromDllMain", NrAddonPackage.Addon64);
         plan.Note(Tx.Get("rdx.note12"));
         return plan.Build();
     }
 
     /// <summary>Takes a file name out of ReShade's LoadFromDllMain when this component put that file there before.</summary>
-    private static void DropListed(PlanBuilder plan, GameContext ctx, string addonName)
+    internal static void DropListed(PlanBuilder plan, GameContext ctx, string addonName)
     {
         if (plan.Existing?.FindFile(NrRules.AddonPath(ctx, addonName)) == null) return;
-        plan.Ini(ctx.Scan.ReShadeConfig).ListRemove("ADDON", "LoadFromDllMain", addonName);
+        plan.IniListDrop(ctx.Scan.ReShadeConfig, "ADDON", "LoadFromDllMain", addonName);
+    }
+
+    /// <summary>Leaving GITC Uplift: its shader folder is no longer searched by ReShade (the files are released by the plan).</summary>
+    private static void DropGitc(PlanBuilder plan, GameContext ctx)
+    {
+        RefuseModified(plan, ctx, n => n.StartsWith("gitc-uplift", StringComparison.OrdinalIgnoreCase)
+                                       || GitcUplift.OldNames.Contains(n, StringComparer.OrdinalIgnoreCase));
+        GitcUplift.DropSearchPaths(plan, ctx);
+    }
+
+    /// <summary>
+    /// An add-on of the other variant that was changed since install would be left in place by the plan,
+    /// giving two Neural Rendering add-ons: refuse instead.
+    /// </summary>
+    internal static void RefuseModified(PlanBuilder plan, GameContext ctx, Func<string, bool> otherVariant)
+    {
+        foreach (var file in plan.Existing?.Files.Where(f => otherVariant(Path.GetFileName(f.Path))) ?? [])
+        {
+            var current = FileHash.OfFileOrNull(plan.Full(file.Path));
+            if (current != null && !FileHash.Equal(current, file.After) && !FileHash.Equal(current, file.Before))
+                throw new BlockedException(Tx.Get("plan.modifiedByOtherApp", file.Path));
+        }
     }
 
     /// <summary>
@@ -303,7 +408,7 @@ public sealed class RenoDxNrComponent : ComponentBase
         var changed = AdoptCore(services, state);
         if (!track) return changed; // background scans of other games must not change the open game's drop-down
         var r = state.Get(ComponentId);
-        _installed12Label = r != null && r.Meta.GetValueOrDefault("variant") == Variant12 && r.Version.StartsWith("Lecram ", StringComparison.Ordinal)
+        _installed12Label = r != null && Is12(r.Meta.GetValueOrDefault("variant")) && r.Version.StartsWith("Lecram ", StringComparison.Ordinal)
             ? r.Version.Split(" · ")[0] : null;
         return changed;
     }
