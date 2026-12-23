@@ -21,6 +21,7 @@ public static partial class VersionCompare
         var want = Clean(latest);
         if (have.Length == 0) return VersionVerdict.Unknown;
         if (string.Equals(have, want, StringComparison.OrdinalIgnoreCase)) return VersionVerdict.UpToDate;
+        if (DifferentProduct(have, want)) return VersionVerdict.Newer;
         // "v3.0.1-1188-gf885e8d2" (git describe): a development build N commits after that tag.
         // It is ahead of the same tag, never "updated" back to it.
         if (Describe().Match(have) is { Success: true } dev)
@@ -57,7 +58,7 @@ public static partial class VersionCompare
     {
         var have = Clean(installed);
         var want = Clean(latest);
-        if (have.Length == 0) return false;
+        if (have.Length == 0 || DifferentProduct(have, want)) return false;
         // A git-describe build (v3.0.1-1195-g…) is ahead of its own tag.
         var dev = Describe().Match(have) is { Success: true } m;
         if (dev) have = Describe().Match(have).Groups[1].Value;
@@ -72,6 +73,10 @@ public static partial class VersionCompare
         // Same numbers: only a dev build is ahead; a different variant ("F5 · v1.2.0" → "Standard · v1.2.0") is not a downgrade.
         return dev;
     }
+
+    /// <summary>GITC Uplift numbers its releases on its own: they say nothing against Lecram's or ShortFuse's.</summary>
+    private static bool DifferentProduct(string have, string want) =>
+        have.StartsWith(GitcUplift.Product, StringComparison.OrdinalIgnoreCase) != want.StartsWith(GitcUplift.Product, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The label for display: the stored markers "importato" / "da 1.x" in the current language.</summary>
     public static string Display(string? label) =>

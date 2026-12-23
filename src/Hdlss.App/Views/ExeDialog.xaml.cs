@@ -21,9 +21,9 @@ public partial class ExeDialog : Window
         InitializeComponent();
         _host = host;
         _game = game;
-        Func<string, bool> accept = f => PeFile.IsPe64(f) || XboxLibrary.IsDeclaredX64(game, f);
-        var found = ExecutableDetector.Candidates(game.Root, accept: accept);
-        var (pick, _) = ExecutableDetector.Pick(game.Root, accept);
+        Func<string, bool> accept64 = f => PeFile.IsPe64(f) || XboxLibrary.IsDeclaredX64(game, f);
+        var found = ExecutableDetector.Candidates(game.Root, accept: f => PeFile.IsProgram(f) || accept64(f));
+        var (pick, _) = ExecutableDetector.PickGame(game.Root, accept64);
         _recommended = pick.Length > 0 ? PathGuard.RelativeTo(game.Root, pick) : null;
 
         foreach (var f in found) Add(PathGuard.RelativeTo(game.Root, f));
@@ -44,9 +44,9 @@ public partial class ExeDialog : Window
         UpdateModHint();
 
         var detected = game.HasExe ? ExecutableDetector.DetectApi(game.Exe, out _, game.ModFolder) : GraphicsApi.Unknown;
-        ApiAuto.Content = $"{Loc.T("exe.auto")} ({(detected == GraphicsApi.Unknown ? Loc.T("exe.notRecognized") : detected.ToString())})";
+        ApiAuto.Content = $"{Loc.T("exe.auto")} ({(detected == GraphicsApi.Unknown ? Loc.T("exe.notRecognized") : detected.Label())})";
         var chosen = host.Settings.Profile(game.Id).ApiOverride;
-        (chosen switch { GraphicsApi.DX11 => ApiDx11, GraphicsApi.DX12 => ApiDx12, GraphicsApi.Vulkan => ApiVulkan, _ => ApiAuto }).IsChecked = true;
+        (chosen switch { GraphicsApi.DX9 => ApiDx9, GraphicsApi.DX10 => ApiDx10, GraphicsApi.OpenGL => ApiOpenGl, GraphicsApi.DX11 => ApiDx11, GraphicsApi.DX12 => ApiDx12, GraphicsApi.Vulkan => ApiVulkan, _ => ApiAuto }).IsChecked = true;
         if (game.Store == GameStore.Manual) Targets.IsEnabled = false;
         ConfigFolder.Text = host.Settings.Profile(game.Id).ConfigFolder ?? host.Library.UnrealConfigFolder(game) ?? "";
     }
@@ -64,6 +64,7 @@ public partial class ExeDialog : Window
         var notes = new List<string>();
         var info = ExecutableDetector.Describe(full);
         if (info.Length > 0) notes.Add(info);
+        if (PeFile.IsPe32(full)) notes.Add("32 bit");
         if (rel.Equals(_recommended, StringComparison.OrdinalIgnoreCase)) notes.Add(Loc.T("exe.recommended"));
         else if (ExecutableDetector.IsServiceExecutable(full)) notes.Add(Loc.T("exe.tool"));
         var choice = new ExeChoice(rel, notes.Count == 0 ? rel : $"{rel}   —   {string.Join(" · ", notes)}");
@@ -121,7 +122,7 @@ public partial class ExeDialog : Window
         try
         {
             var rel = PathGuard.RelativeTo(_game.Root, file);
-            if (!PeFile.IsPe64(file) && !XboxLibrary.IsDeclaredX64(_game, file)) throw new HdlssException(Loc.T("exe.err.notX64"));
+            if (!PeFile.IsProgram(file) && !XboxLibrary.IsDeclaredX64(_game, file)) throw new HdlssException(Loc.T("exe.err.notX64"));
             var choice = Add(rel);
             Targets.Items.Refresh();
             Targets.SelectedItem = choice;
@@ -138,7 +139,7 @@ public partial class ExeDialog : Window
             {
                 if (Targets.SelectedItem is not ExeChoice choice) throw new HdlssException(Loc.T("exe.err.choose"));
                 var full = PathGuard.Resolve(_game.Root, choice.Rel);
-                if (!File.Exists(full) || (!PeFile.IsPe64(full) && !XboxLibrary.IsDeclaredX64(_game, full))) throw new HdlssException(Loc.T("exe.err.invalid"));
+                if (!File.Exists(full) || (!PeFile.IsProgram(full) && !XboxLibrary.IsDeclaredX64(_game, full))) throw new HdlssException(Loc.T("exe.err.invalid"));
                 profile.Target = choice.Rel;
             }
             if (ModAuto.IsChecked == true) profile.ModFolder = null;
@@ -153,7 +154,8 @@ public partial class ExeDialog : Window
                     profile.ModFolder = rel;
                 }
             }
-            profile.ApiOverride = ApiDx11.IsChecked == true ? GraphicsApi.DX11 : ApiDx12.IsChecked == true ? GraphicsApi.DX12
+            profile.ApiOverride = ApiDx9.IsChecked == true ? GraphicsApi.DX9 : ApiDx10.IsChecked == true ? GraphicsApi.DX10
+                : ApiOpenGl.IsChecked == true ? GraphicsApi.OpenGL : ApiDx11.IsChecked == true ? GraphicsApi.DX11 : ApiDx12.IsChecked == true ? GraphicsApi.DX12
                 : ApiVulkan.IsChecked == true ? GraphicsApi.Vulkan : null;
             var config = ConfigFolder.Text.Trim();
             var auto = _host.Library.UnrealConfigFolder(_game);

@@ -23,6 +23,8 @@ public static class ComponentCatalog
         // Shaders
         ShaderPackComponent.Lilium,
         ShaderPackComponent.Cas,
+        // Any ReShade add-on the user downloaded
+        new ReShadeAddonComponent(),
         // Mod loaders
         new Ue4ssComponent(),
         new AsiLoaderComponent(),

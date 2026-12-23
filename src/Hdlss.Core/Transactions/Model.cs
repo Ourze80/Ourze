@@ -39,6 +39,10 @@ public sealed class IniEdit
     public string? Previous { get; set; }
     /// <summary>False when the value was already present: nothing to revert.</summary>
     public bool Applied { get; set; }
+    /// <summary>The section did not exist before HDLSS5: removal drops it when it is left empty. False in older state files.</summary>
+    public bool NewSection { get; set; }
+    /// <summary>The file did not exist before HDLSS5: removal deletes it when nothing is left in it. False in older state files.</summary>
+    public bool NewFile { get; set; }
 
     public bool SameTarget(IniEdit o) =>
         string.Equals(File, o.File, StringComparison.OrdinalIgnoreCase) && string.Equals(Section, o.Section, StringComparison.OrdinalIgnoreCase)

@@ -1,3 +1,4 @@
+using Hdlss.Core;
 using Hdlss.Core.Components;
 using Hdlss.Core.Diagnostics;
 using Hdlss.Core.Games;
@@ -31,7 +32,7 @@ public sealed class AppHost : IDisposable
         var states = new StateStore(Paths.State);
         var engine = new TransactionEngine(store, states, Paths.Journal, Log);
         var http = new HttpService(Paths, Log);
-        Services = new Services(Paths, Settings, store, states, engine, http, Log);
+        Services = new Services(Paths, Settings, store, states, engine, http, Log) { VulkanLoader = VulkanLoaderSettings.ForCurrentUser(Log, Paths.Data) };
         Components = new ComponentService(Services);
         Library = new GameLibrary(Settings, Log) { HasManagedState = folder => File.Exists(states.FileFor(folder)) };
         Maintenance = new Maintenance(engine, Log);
@@ -59,6 +60,30 @@ public sealed class AppHost : IDisposable
         {
             Log.Warn("Manutenzione all'avvio", ex);
         }
+    });
+
+    /// <summary>
+    /// At startup: brings the Vulkan loader settings entries of the games this copy manages in step with
+    /// their state, then drops entries of games that are gone. Entries of games managed by another HDLSS5
+    /// copy are kept while their files exist.
+    /// </summary>
+    public Task SyncVulkanLoaderAsync(IReadOnlyList<Game> games) => Task.Run(() =>
+    {
+        if (Services.VulkanLoader is not { } loader) return;
+        foreach (var game in games)
+        {
+            try
+            {
+                if (!game.HasExe || !File.Exists(Services.States.FileFor(game.Folder))) continue;
+                var state = Services.States.Load(game.Id, game.Folder);
+                if (Vulkan.UsesLayers(state)) loader.Sync(game, state, game.Folder);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or HdlssException)
+            {
+                Log.Warn($"Impostazioni Vulkan all'avvio ({game.Name})", ex);
+            }
+        }
+        loader.Prune();
     });
 
     public void Dispose() => Services.Http.Dispose();

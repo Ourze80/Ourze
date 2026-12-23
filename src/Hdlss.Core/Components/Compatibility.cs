@@ -23,25 +23,28 @@ public static class Compatibility
         var s = ctx.Scan;
         var reshade = ctx.State.Get(ReShadeComponent.ComponentId);
         var loader = reshade?.Files.Select(f => f.Path).FirstOrDefault(p => p.EndsWith(".dll", StringComparison.OrdinalIgnoreCase));
-        bool opti = s.OptiScalerProxy != null;
+        bool opti = s.OptiScalerProxy != null, viaOpti = ReShadeComponent.ViaOptiScaler(ctx);
 
         if (s.ReShadeLoaders.Count > 1)
             issues.Add(new(Tx.Get("compat.reshadeTwice", s.ReShadeLoaders.Count, string.Join(", ", s.ReShadeLoaders)), false));
 
-        if (reshade != null && loader != null && ctx.Api != Games.GraphicsApi.Vulkan)
+        if (ReShadeComponent.WrongBitness(ctx) is { } wrongBits)
+            issues.Add(new(wrongBits, false));
+        else if (reshade != null && loader != null && ctx.Api != Games.GraphicsApi.Vulkan)
         {
             var desired = ReShadeComponent.DesiredLoader(ctx, loader);
-            if (opti && !loader.Equals("ReShade64.dll", StringComparison.OrdinalIgnoreCase))
+            if (viaOpti && !loader.Equals("ReShade64.dll", StringComparison.OrdinalIgnoreCase))
                 issues.Add(new(Tx.Get("compat.separate", loader, s.OptiScalerProxy), true));
-            else if (!opti && loader.Equals("ReShade64.dll", StringComparison.OrdinalIgnoreCase))
+            else if (!viaOpti && loader.Equals("ReShade64.dll", StringComparison.OrdinalIgnoreCase))
                 issues.Add(new(Tx.Get("compat.optiGone"), true));
-            else if (opti && !string.Equals(IniDocument.Load(PathGuard.Resolve(ctx.Folder, "OptiScaler.ini")).Get("Plugins", "LoadReshade"), "true", StringComparison.OrdinalIgnoreCase))
+            else if (viaOpti && !string.Equals(IniDocument.Load(PathGuard.Resolve(ctx.Folder, "OptiScaler.ini")).Get("Plugins", "LoadReshade"), "true", StringComparison.OrdinalIgnoreCase))
                 issues.Add(new(Tx.Get("compat.loadReshadeOff"), true));
-            else if (!string.Equals(desired, loader, StringComparison.OrdinalIgnoreCase) && !opti)
+            // An older API guessed from the imports of a 64-bit exe is no reason to move a working loader.
+            else if (!string.Equals(desired, loader, StringComparison.OrdinalIgnoreCase) && !viaOpti && !ctx.LegacyApiGuessed)
                 issues.Add(new(Tx.Get("compat.shouldUse", desired), true));
         }
         // Vulkan game with ReShade installed as a DirectX proxy (the API was unknown at the time): it never loads.
-        else if (reshade != null && loader != null && !loader.Equals(Vulkan.ReShadeDll, StringComparison.OrdinalIgnoreCase))
+        else if (reshade != null && loader != null && !Vulkan.IsReShadeDll(loader))
             issues.Add(new(Tx.Get("compat.vulkanLayer", loader), true));
         else if (reshade == null && opti && s.ReShadeLoaders.Any(l => FolderScan.ProxyNames.Contains(l, StringComparer.OrdinalIgnoreCase)))
             issues.Add(new(Tx.Get("compat.foreignReshade", s.ReShadeLoaders[0]), false));

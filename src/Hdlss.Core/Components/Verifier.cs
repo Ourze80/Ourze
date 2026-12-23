@@ -46,7 +46,7 @@ public static class Verifier
         {
             foreach (var line in lines)
             {
-                if (Regex.IsMatch(line, @"(Loaded|Registered).*(renodx-dlss5|dlss5-feed|Neural Rendering|DLSS ?5)", RegexOptions.IgnoreCase)) loaded = true;
+                if (Regex.IsMatch(line, @"(Loaded|Registered).*(renodx-dlss5|dlss5-feed|gitc-uplift|GITC Uplift|Neural Rendering|DLSS ?5)", RegexOptions.IgnoreCase)) loaded = true;
                 if (Regex.IsMatch(line, @"feature ready|frame delivered|ENGAGED|DlssNr.*(created|init(ialized)?\b.*(ok|success))|Neural Rendering (active|enabled|ready)", RegexOptions.IgnoreCase)) ran = true;
                 if (Regex.IsMatch(line, @"(failed to (load|create|initialize)).*(dlss|ngx|neural|add-?on)|NVSDK_NGX_Result_Fail|access violation", RegexOptions.IgnoreCase))
                 {

@@ -17,6 +17,7 @@ namespace Hdlss.Core.Components;
 public sealed partial class FeederComponent : ComponentBase
 {
     public const string ComponentId = "nr-feeder";
+    public override bool SupportsLegacyApi => false;
     public const string Repo = "jlrouzies-fr/DLSS5-Feeder";
     public const string Prefix = "reshade-shaders/HDLSS-Feeder";
     public const string Preset = "HDLSS-Feeder.ini";

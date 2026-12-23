@@ -12,6 +12,7 @@ namespace Hdlss.Core.Components;
 public sealed partial class OptiScalerComponent : ComponentBase
 {
     public const string ComponentId = "optiscaler";
+    public override bool SupportsLegacyApi => false;
     private const string OfficialRepo = "optiscaler/OptiScaler";
     private const string F5Repo = "janblade/OptiScaler-F5-DLSSNR-Multipass";
 

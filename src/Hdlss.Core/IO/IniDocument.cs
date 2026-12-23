@@ -95,6 +95,25 @@ public sealed partial class IniDocument
         return hits.Count > 0;
     }
 
+    public bool HasSection(string section) =>
+        _lines.Any(l => SectionLine().Match(l) is { Success: true } m && string.Equals(m.Groups[1].Value.Trim(), section, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>True when nothing but blank lines is left.</summary>
+    public bool IsBlank => _lines.All(string.IsNullOrWhiteSpace);
+
+    /// <summary>Drops the section's header when only blank lines follow it (a comment counts as content).</summary>
+    public void RemoveSectionIfEmpty(string section)
+    {
+        for (int i = _lines.Count - 1; i >= 0; i--)
+        {
+            var m = SectionLine().Match(_lines[i]);
+            if (!m.Success || !string.Equals(m.Groups[1].Value.Trim(), section, StringComparison.OrdinalIgnoreCase)) continue;
+            int end = i + 1;
+            while (end < _lines.Count && string.IsNullOrWhiteSpace(_lines[end])) end++;
+            if (end == _lines.Count || IsSection(_lines[end])) _lines.RemoveRange(i, end - i);
+        }
+    }
+
     // ReShade list values: comma separated, a literal comma is written as ",,".
     public static List<string> SplitList(string? value)
     {

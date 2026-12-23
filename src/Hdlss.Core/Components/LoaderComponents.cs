@@ -12,6 +12,7 @@ namespace Hdlss.Core.Components;
 public sealed class MfgUnlockComponent : ComponentBase
 {
     public const string ComponentId = "mfg-unlock";
+    public override bool SupportsLegacyApi => false;
     public const string AddonName = "renodx-mfgunlock.addon64";
     private const string Repo = "mavismmg/MFGAdaUnlock-RenoDx";
     public override string Id => ComponentId;

@@ -56,6 +56,8 @@ public sealed class Services(AppPaths paths, AppSettings settings, ContentStore 
     public CoverService Covers { get; } = new(paths, http, log);
     /// <summary>DLSS5 NR (Lecram 12.x) packages the user imported; never bundled or downloaded.</summary>
     public NrAddonLibrary NrAddons { get; } = NrAddonLibrary.Create(paths, log);
+    /// <summary>Per-user Vulkan loader settings (layers for any launcher). Null = disabled (tests).</summary>
+    public VulkanLoaderSettings? VulkanLoader { get; init; }
 }
 
 /// <summary>A snapshot of one game folder used for detection and planning.</summary>
@@ -69,6 +71,18 @@ public sealed class GameContext
     public GraphicsApi Api { get; }
     /// <summary>False when the API was inferred from folder evidence rather than a single import.</summary>
     public bool ApiCertain { get; }
+    /// <summary>The game runs as a 32-bit process: only the 32-bit ReShade and add-ons load in it.</summary>
+    public bool Is32 { get; }
+    /// <summary>
+    /// DirectX 9/10 or OpenGL, known for sure (single import on a 32-bit exe, or chosen by the user). A 64-bit exe
+    /// that only imports an older API is just a guess: nothing is restricted or moved on that basis.
+    /// </summary>
+    public bool LegacyApi => Api.IsLegacy() && (ApiCertain || Is32);
+    /// <summary>An older API that is only a guess (see <see cref="LegacyApi"/>): the ReShade proxy in place is kept.</summary>
+    public bool LegacyApiGuessed => Api.IsLegacy() && !LegacyApi;
+    private Lazy<bool> _nativeDlss = null!;
+    /// <summary>The game ships DLSS Super Resolution (searches the install folder once per snapshot).</summary>
+    public bool HasNativeDlss => _nativeDlss.Value;
     public GameState State { get; private set; }
     public string? StateStamp { get; private set; }
     public FolderScan Scan { get; private set; }
@@ -85,10 +99,12 @@ public sealed class GameContext
         var manual = services.Settings.Profile(game.Id).ApiOverride;
         Api = manual ?? DetectedApi;
         ApiCertain = manual != null || certain;
+        Is32 = ExecutableDetector.RunsAs32(game);
         State = services.States.Load(game.Id, Folder);
         RenoDxNrComponent.AdoptManualReplacement(services, State, !background);
         StateStamp = services.States.Stamp(Folder);
-        Scan = FolderScan.Run(Folder, game.Root);
+        Scan = FolderScan.Run(Folder, game.Root, Is32);
+        _nativeDlss = new(() => NrAdvisor.FindNativeDlss(this));
     }
 
     private readonly bool _background;
@@ -98,7 +114,8 @@ public sealed class GameContext
         State = Services.States.Load(Game.Id, Folder);
         RenoDxNrComponent.AdoptManualReplacement(Services, State, !_background);
         StateStamp = Services.States.Stamp(Folder);
-        Scan = FolderScan.Run(Folder, Game.Root);
+        Scan = FolderScan.Run(Folder, Game.Root, Is32);
+        _nativeDlss = new(() => NrAdvisor.FindNativeDlss(this));
     }
 
     public bool Installed(string componentId) => State.Get(componentId) != null;
@@ -115,6 +132,8 @@ public interface IComponent
     /// <summary>Component ids that must be installed first.</summary>
     IReadOnlyList<string> Requires { get; }
     IReadOnlyList<ComponentOption> Options { get; }
+    /// <summary><see cref="Options"/> with the choices and the default that fit this game.</summary>
+    IReadOnlyList<ComponentOption> OptionsFor(GameContext ctx) => Options;
     ComponentCategory Category { get; }
     /// <summary>False hides the component unless "show all" is on (e.g. REFramework on non-RE games).</summary>
     bool IsRelevant(GameContext ctx);
@@ -156,6 +175,11 @@ public abstract class ComponentBase : IComponent
     public abstract string Description { get; }
     public virtual IReadOnlyList<string> Requires => [];
     public virtual IReadOnlyList<ComponentOption> Options => [];
+    public virtual IReadOnlyList<ComponentOption> OptionsFor(GameContext ctx) => Options;
+    /// <summary>Has something to install into 32-bit games. Everything else ships 64-bit files only.</summary>
+    public virtual bool Supports32Bit => false;
+    /// <summary>False for components that cannot work on DirectX 9/10 and OpenGL.</summary>
+    public virtual bool SupportsLegacyApi => true;
     public virtual ComponentCategory Category => ComponentCategory.NeuralRendering;
     public virtual bool IsRelevant(GameContext ctx) => true;
     /// <summary>Loaded by ReShade: blocks removing a managed ReShade while installed.</summary>
@@ -174,6 +198,9 @@ public abstract class ComponentBase : IComponent
 
     public IReadOnlyList<string> Blockers(GameContext ctx)
     {
+        // One plain reason: on such a game the usual ones ("install ReShade first") would only mislead.
+        if (ctx.Is32 && !Supports32Bit) return [Tx.Get("comp.block.x86", Name)];
+        if (ctx.LegacyApi && !SupportsLegacyApi) return [Tx.Get("comp.block.legacyApi", Name, ctx.Api.Label())];
         var list = new List<string>();
         foreach (var req in Requires.Where(r => !ctx.Installed(r)))
             list.Add(Tx.Get("comp.requires", ComponentCatalog.NameOf(req)));
@@ -217,6 +244,10 @@ public abstract class ComponentBase : IComponent
     public virtual Task<string?> UnavailableReasonAsync(GameContext ctx, CancellationToken cancel) => Task.FromResult<string?>(null);
     public virtual bool ChecksAvailability => false;
 
+    /// <summary>Like <see cref="Option(IReadOnlyDictionary{string, string}, string)"/>, with the default that fits this game.</summary>
+    protected string Option(GameContext ctx, IReadOnlyDictionary<string, string> options, string key) =>
+        options.TryGetValue(key, out var v) ? v : OptionsFor(ctx).First(o => o.Key == key).Default;
+
     protected string Option(IReadOnlyDictionary<string, string> options, string key) =>
         options.TryGetValue(key, out var v) ? v : Options.First(o => o.Key == key).Default;
 }
@@ -226,5 +257,7 @@ public interface ILocalImport
 {
     string ImportLabel { get; }
     string ImportFilter { get; }
+    /// <summary>Nothing to download: the card offers only the import (no Install / Reinstall button).</summary>
+    bool ImportOnly => false;
     Task<ChangePlan> PlanImportAsync(GameContext ctx, string file, IProgress<OperationProgress>? progress, CancellationToken cancel);
 }

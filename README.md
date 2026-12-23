@@ -28,7 +28,7 @@ HDLSS5 finds the games installed on your PC, works out how each one is built (en
 
 | Tab | Contents |
 |---|---|
-| **ReShade** | ReShade (with a choice of menu key), RenoDX NR (Lecram 10.8 or ShortFuse), Feeder, RenoDX HDR mods, MFG Unlock (RTX 4000), Lilium and CAS shaders |
+| **ReShade** | ReShade (with a choice of menu key), RenoDX NR (Lecram 10.8, ShortFuse or GITC Uplift), Feeder, RenoDX HDR mods, MFG Unlock (RTX 4000), Lilium and CAS shaders |
 | **OptiScaler** | OptiScaler Standard and F5 (with a choice of menu key), with ReShade loaded by OptiScaler without conflicts |
 | **DLL** | NR model 310.9.16.0 for RTX 4000/5000, DLSS (Super Resolution, Frame Generation, Ray Reconstruction) and Streamline |
 | **Other** | Unreal HDR (Engine.ini, peak nits typed or picked), UE4SS with in-game HDR reader, Ultimate ASI Loader, REFramework |
