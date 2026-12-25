@@ -90,6 +90,7 @@ public sealed class GameContext
     public GameContext(Game game, Services services, GpuInfo gpu, bool background = false)
     {
         _background = background;
+        if (game.MissingReason != null) throw new BlockedException(game.MissingReason);
         if (!game.HasExe) throw new BlockedException(Tx.Get("ctx.noExe"));
         Game = game;
         Services = services;

@@ -9,6 +9,7 @@ public sealed class ComponentService(Services services)
 {
     public static void CheckGlobal(GameContext ctx)
     {
+        if (ctx.Game.MissingReason != null) throw new BlockedException(ctx.Game.MissingReason);
         if (ctx.Game.ProtectedReason != null) throw new BlockedException(ctx.Game.ProtectedReason);
         if (!IO.PeFile.IsProgram(ctx.Game.Exe) && !Games.XboxLibrary.IsDeclaredX64(ctx.Game, ctx.Game.Exe)) throw new BlockedException(Tx.Get("svc.notX64"));
         if (AntiCheatBlock(ctx) is { } antiCheat) throw new BlockedException(antiCheat);
@@ -37,6 +38,17 @@ public sealed class ComponentService(Services services)
     public async Task<ChangePlan> PlanImportAsync(GameContext ctx, IComponent component, string file,
         IProgress<OperationProgress>? progress, CancellationToken cancel)
     {
+        // The RenoDX HDR button also takes any other ReShade add-on (an HDR add-on under another name, for
+        // example): it goes to the "downloaded ReShade add-ons" card instead of being refused.
+        if (component.Id == RenoDxHdrComponent.ComponentId
+            && !Path.GetFileName(file).StartsWith("renodx-", StringComparison.OrdinalIgnoreCase)
+            && Path.GetExtension(file).ToLowerInvariant() is ".addon64" or ".addon")
+        {
+            var other = ComponentCatalog.Get(ReShadeAddonComponent.ComponentId);
+            var redirected = await PlanImportAsync(ctx, other, file, progress, cancel);
+            redirected.Notes.Insert(0, Tx.Get("rsa.note.viaHdr", other.Name));
+            return redirected;
+        }
         if (component is not ILocalImport importer) throw new HdlssException(Tx.Get("svc.noImport", component.Name));
         CheckGlobal(ctx);
         var blockers = component.Blockers(ctx);

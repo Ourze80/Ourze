@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using Hdlss.Core.Games;
 using Hdlss.Core.Legacy;
 
 namespace Hdlss.App.Views;
@@ -23,6 +24,48 @@ public partial class SettingsDialog : Window
         UpdateLegacyInfo();
         DataInfo.Text = Loc.F("set.data.info", host.Paths.Data, (host.Services.Store.SizeBytes() / 1048576.0).ToString("N0", Loc.Instance.Culture));
         InitColors();
+        InitHidden();
+        FitToScreen();
+    }
+
+    /// <summary>
+    /// The content scrolls inside the screen's work area (DIPs, so 125–150% scaling is included); the
+    /// Salva/Annulla row sits outside the scroll area and stays visible.
+    /// </summary>
+    private void FitToScreen()
+    {
+        const double chromeAndButtons = 200;   // title bar, margins, button row, a little air
+        ContentScroll.MaxHeight = Math.Max(240, SystemParameters.WorkArea.Height - chromeAndButtons);
+        Loaded += (_, _) =>
+        {
+            var area = SystemParameters.WorkArea;
+            if (Top + ActualHeight > area.Bottom) Top = Math.Max(area.Top, area.Bottom - ActualHeight);
+            if (Top < area.Top) Top = area.Top;
+        };
+    }
+
+    // ── «Giochi nascosti»: store games whose profile was deleted; «Mostra di nuovo» applies on «Salva» ──
+
+    private readonly HashSet<string> _unhide = [];
+
+    private void InitHidden()
+    {
+        HiddenList.Children.Clear();
+        var hidden = GameProfiles.Hidden(_host.Settings).Where(h => !_unhide.Contains(h.Id)).ToList();
+        foreach (var entry in hidden)
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            var show = new Button { Content = Loc.T("set.hidden.show"), Margin = new Thickness(8, 0, 0, 0) };
+            var id = entry.Id;
+            show.Click += (_, _) => { _unhide.Add(id); InitHidden(); };
+            DockPanel.SetDock(show, Dock.Right);
+            row.Children.Add(show);
+            row.Children.Add(new TextBlock { Text = entry.Name, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = entry.Root.Length > 0 ? entry.Root : null });
+            HiddenList.Children.Add(row);
+        }
+        HiddenPending.Text = _unhide.Count == 1 ? Loc.T("set.hidden.pending.one") : Loc.F("set.hidden.pending.many", _unhide.Count);
+        HiddenPending.Visibility = _unhide.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        HiddenSection.Visibility = hidden.Count > 0 || _unhide.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // ── App color: live preview, saved on «Salva», reverted on «Annulla» ──
@@ -144,6 +187,7 @@ public partial class SettingsDialog : Window
         s.LegacyAppDir = string.IsNullOrWhiteSpace(LegacyDir.Text) ? null : LegacyDir.Text.Trim();
         s.ExtraSteamLibraries = Libraries.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        foreach (var id in _unhide) GameProfiles.Unhide(s, id);
         _host.SaveSettings();
         Loc.Instance.Language = s.Language;
         DialogResult = true;

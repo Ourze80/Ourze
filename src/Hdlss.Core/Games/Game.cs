@@ -36,6 +36,11 @@ public sealed class Game
     public string? Hero { get; set; }
     /// <summary>Set when the install folder is protected (e.g. WindowsApps): nothing can be modified.</summary>
     public string? ProtectedReason { get; set; }
+    /// <summary>
+    /// Set for a manually added game whose executable no longer exists: listed only so its profile can be
+    /// deleted. Nothing is resolved, planned or launched for it.
+    /// </summary>
+    public string? MissingReason { get; set; }
     public List<string> Warnings { get; } = [];
 
     /// <summary>

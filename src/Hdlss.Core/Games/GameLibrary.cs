@@ -43,7 +43,26 @@ public sealed partial class GameLibrary(AppSettings settings, Log log)
         return [.. result];
     }
 
+    /// <summary>Tests: replaces the Steam/Xbox/Epic/GOG discovery (manual games and hiding still apply).</summary>
+    internal Func<List<Game>>? StoreScanOverride { get; set; }
+
     public List<Game> Scan(CancellationToken cancel = default)
+    {
+        var games = StoreScanOverride?.Invoke() ?? ScanStores(cancel);
+        foreach (var entry in settings.ManualGames)
+        {
+            try { games.Add(Manual(entry.Exe, entry.Name)); }
+            catch (HdlssException ex)
+            {
+                log.Warn($"Gioco manuale {entry.Name}: {ex.Message}");
+                if (Missing(entry) is { } missing) games.Add(missing);   // still listed, so its profile can be deleted
+            }
+        }
+        return games.Where(g => !settings.HiddenGames.Contains(g.Id))
+                    .OrderBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+
+    private List<Game> ScanStores(CancellationToken cancel)
     {
         var games = new List<Game>();
         var seen = new HashSet<string>();
@@ -83,13 +102,7 @@ public sealed partial class GameLibrary(AppSettings settings, Log log)
             try { games.AddRange(scan().Where(x => !seen.Contains(x.Id) && roots.Add(x.Root))); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { log.Warn($"Libreria {store}", ex); }
         }
-        foreach (var entry in settings.ManualGames)
-        {
-            try { games.Add(Manual(entry.Exe, entry.Name)); }
-            catch (HdlssException ex) { log.Warn($"Gioco manuale {entry.Name}: {ex.Message}"); }
-        }
-        return games.Where(g => !settings.HiddenGames.Contains(g.Id))
-                    .OrderBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        return games;
     }
 
     /// <summary>Resolves the executable (saved choice → auto-detection) lazily, since it is slow.</summary>
@@ -101,6 +114,7 @@ public sealed partial class GameLibrary(AppSettings settings, Log log)
 
     public void Resolve(Game game)
     {
+        if (game.MissingReason != null) return;   // the exe is gone: nothing to resolve
         var profile = settings.Profile(game.Id);
         if (game.HasExe && game.Store == GameStore.Manual) { ResolveModFolder(game, profile); DetectEngine(game); return; }
         if (game.ProtectedReason != null) return; // WindowsApps: not readable, nothing to resolve
@@ -239,14 +253,38 @@ public sealed partial class GameLibrary(AppSettings settings, Log log)
         var path = Path.GetFullPath(exe);
         if (!File.Exists(path) || !path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) throw new HdlssException(Tx.Get("game.chooseExe"));
         if (!PeFile.IsProgram(path)) throw new HdlssException(Tx.Get("game.notX64"));
-        var id = "manual-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant())))[..20].ToLowerInvariant();
         return new Game
         {
-            Id = id, Name = string.IsNullOrWhiteSpace(name) ? Path.GetFileNameWithoutExtension(path) : name,
+            Id = ManualId(path), Name = string.IsNullOrWhiteSpace(name) ? Path.GetFileNameWithoutExtension(path) : name,
             Root = ManualRoot(path), Exe = path, Store = GameStore.Manual,
             ProtectedReason = path.Contains(@"\WindowsApps\", StringComparison.OrdinalIgnoreCase) ? Tx.Get("game.windowsApps") : null,
         };
     }
+
+    /// <summary>
+    /// A manual game whose executable is gone (or is no longer a program): same id as when it was added, no
+    /// file system access beyond the path text. Null when the saved path itself is unusable.
+    /// </summary>
+    internal static Game? Missing(ManualGameEntry entry)
+    {
+        try
+        {
+            var path = Path.GetFullPath(entry.Exe);
+            var folder = Path.GetDirectoryName(path);
+            if (string.IsNullOrEmpty(folder)) return null;
+            return new Game
+            {
+                Id = ManualId(path), Root = folder, Store = GameStore.Manual,
+                Name = string.IsNullOrWhiteSpace(entry.Name) ? Path.GetFileNameWithoutExtension(path) : entry.Name,
+                MissingReason = Tx.Get(File.Exists(path) ? "game.invalid" : "game.missing", path),
+            };
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return null; }
+    }
+
+    /// <summary>Id of a manually added game: derived from the full path of its executable.</summary>
+    public static string ManualId(string exe) =>
+        "manual-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(exe).ToUpperInvariant())))[..20].ToLowerInvariant();
 
     /// <summary>For Unreal layouts (…/Project/Binaries/Win64/x.exe) the root is the install folder.</summary>
     private static readonly HashSet<string> BinFolders = new(StringComparer.OrdinalIgnoreCase) { "bin", "bin64", "bin32", "x64", "x86", "binaries" };

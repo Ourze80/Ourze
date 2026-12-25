@@ -25,6 +25,13 @@ public static class Dialogs
     public static bool Choose(string title, string message, string primary, string? cancel = null, string? mustTick = null) =>
         new ChoiceDialog(title, message, primary, cancel ?? Loc.T("plan.cancel"), mustTick) { Owner = Owner }.ShowDialog() == true;
 
+    /// <summary>Destructive question with radio choices. Returns the index picked, or null when cancelled.</summary>
+    public static int? ChooseOption(string title, string message, string primary, IReadOnlyList<string> options)
+    {
+        var dialog = new ChoiceDialog(title, message, primary, Loc.T("plan.cancel"), options: options, danger: true) { Owner = Owner };
+        return dialog.ShowDialog() == true ? dialog.SelectedOption : null;
+    }
+
     public static bool ConfirmPlan(ChangePlan plan) =>
         new PlanDialog(plan) { Owner = Owner }.ShowDialog() == true;
 

@@ -223,16 +223,36 @@ public sealed partial class MainViewModel : ObservableObject
         if (exe == null) return;
         try
         {
-            var game = GameLibrary.Manual(exe);
-            if (!Host.Settings.ManualGames.Any(m => string.Equals(m.Exe, game.Exe, StringComparison.OrdinalIgnoreCase)))
-            {
-                Host.Settings.ManualGames.Add(new ManualGameEntry { Exe = game.Exe, Name = game.Name });
-                Host.SaveSettings();
-            }
+            // An exe of a store game whose profile was deleted shows that game again instead of a duplicate.
+            var id = GameProfiles.AddManual(Host.Settings, exe, Games.Select(g => g.Game.Root).ToList());
+            TrySaveSettings();
             await RefreshAsync();
-            await OpenGameAsync(Games.FirstOrDefault(g => g.Game.Id == game.Id));
+            if (Games.All(g => g.Game.Id != id) && !id.StartsWith("manual-", StringComparison.Ordinal))
+            {
+                // The store no longer lists it: add the exe by hand after all.
+                id = GameProfiles.AddManual(Host.Settings, exe);
+                TrySaveSettings();
+                await RefreshAsync();
+            }
+            await OpenGameAsync(Games.FirstOrDefault(g => g.Game.Id == id));
         }
         catch (HdlssException ex) { Dialogs.Error(ex.Message); }
+    }
+
+    /// <summary>
+    /// After «Elimina profilo» (settings already changed by Core): save, then back to the refreshed library.
+    /// If saving fails the settings return to <paramref name="before"/> (what is on disk) and the error is shown.
+    /// </summary>
+    public async Task ProfileDeletedAsync(Game game, bool modsLeftInGame, AppSettings before)
+    {
+        var error = GameProfiles.Commit(Host.Settings, before, Host.SaveSettings);
+        if (error == null) Host.Log.Info($"Profilo eliminato: {game.Name} ({game.Id}){(modsLeftInGame ? ", mod lasciate nel gioco" : "")}");
+        ShowLibrary();
+        Detail = null;
+        await RefreshAsync();
+        if (error == null) { Status = Loc.F("profile.deleted", game.Name); return; }
+        Status = Loc.F("profile.saveFailed", game.Name, error.Message).Split('\n')[0];
+        Dialogs.Error(Loc.F("profile.saveFailed", game.Name, error.Message));
     }
 
     [RelayCommand]
