@@ -35,6 +35,8 @@ public class ReShadeAddonTests : IDisposable
         return new GameContext(game, _services, new GpuInfo("RTX 4080", "600.0", 40));
     }
 
+    private GameContext Context2(GameContext ctx) => new(ctx.Game, _services, new GpuInfo("RTX 4080", "600.0", 40));
+
     private void FakeReShade() =>
         File.WriteAllBytes(Path.Combine(_f.Game, "dxgi.dll"), FakePe.Build("ReShade", "6.8.0", "LoadFromDllMain"));
 
@@ -60,6 +62,20 @@ public class ReShadeAddonTests : IDisposable
     private Dictionary<string, string> Snapshot() =>
         Directory.EnumerateFileSystemEntries(_f.Game, "*", SearchOption.AllDirectories)
             .ToDictionary(p => Path.GetRelativePath(_f.Game, p), p => File.Exists(p) ? FileHash.OfFile(p) : "<dir>", StringComparer.OrdinalIgnoreCase);
+
+    [Fact]
+    public async Task The_hdr_import_button_sends_other_addons_to_this_card()
+    {
+        FakeReShade();
+        var service = new ComponentService(_services);
+        var hdr = ComponentCatalog.Get(RenoDxHdrComponent.ComponentId);
+        var ctx = Context();
+        File.WriteAllBytes(ctx.Game.Exe, FakePe.Build("Game", "1.0.0"));
+        var plan = await service.PlanImportAsync(Context2(ctx), hdr, Download("larp-hdr.addon64"), null, default);
+        Assert.Equal(ReShadeAddonComponent.ComponentId, plan.ComponentId);
+        Assert.Contains("larp-hdr.addon64", plan.Files.Select(f => f.Path));
+        Assert.Contains(_comp.Name, plan.Notes[0]);
+    }
 
     [Fact]
     public void Import_copies_the_addon_and_its_folder_and_removal_restores_the_game()

@@ -34,7 +34,14 @@
             </Setter>
         </Style>
     </Window.Resources>
-    <StackPanel Margin="22">
+    <Grid Margin="22">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <!-- MaxHeight set from the screen work area in code-behind: the Salva/Annulla row always stays visible. -->
+        <ScrollViewer x:Name="ContentScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="0,0,6,0">
         <TextBlock Style="{StaticResource Heading}" Text="{Binding [settings], Source={x:Static app:Loc.Instance}}" Margin="0,0,0,14" />
 
         <TextBlock Text="{Binding [settings.language], Source={x:Static app:Loc.Instance}}" Margin="0,0,0,6" />
@@ -100,10 +107,19 @@
         </StackPanel>
         <TextBlock x:Name="MaintenanceInfo" Style="{StaticResource MutedText}" />
 
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
+        <StackPanel x:Name="HiddenSection" Margin="0,16,0,0" Visibility="Collapsed">
+            <TextBlock Text="{Binding [set.hidden], Source={x:Static app:Loc.Instance}}" Margin="0,0,0,6" />
+            <TextBlock Text="{Binding [set.hidden.note], Source={x:Static app:Loc.Instance}}" Style="{StaticResource MutedText}" Margin="0,0,0,8" />
+            <StackPanel x:Name="HiddenList" />
+            <TextBlock x:Name="HiddenPending" Style="{StaticResource MutedText}" TextWrapping="Wrap" Visibility="Collapsed" />
+        </StackPanel>
+    </StackPanel>
+        </ScrollViewer>
+
+        <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
             <Button IsCancel="True" Content="{Binding [plan.cancel], Source={x:Static app:Loc.Instance}}" />
             <Button Style="{StaticResource Primary}" Margin="0" IsDefault="True" Click="Save_Click"
                     Content="{Binding [settings.save], Source={x:Static app:Loc.Instance}}" />
         </StackPanel>
-    </StackPanel>
+    </Grid>
 </Window>

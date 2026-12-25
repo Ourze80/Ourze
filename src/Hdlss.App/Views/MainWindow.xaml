@@ -428,6 +428,8 @@
                                         Visibility="{Binding CanDisable, Converter={StaticResource Vis}}"
                                         ToolTip="{Binding [card.disable.tip], Source={x:Static app:Loc.Instance}}" />
                                 <Button Style="{StaticResource Ghost}" Content="{Binding [game.folder], Source={x:Static app:Loc.Instance}}" Command="{Binding OpenFolderCommand}" VerticalAlignment="Center" />
+                                <Button Style="{StaticResource Ghost}" Content="{Binding [profile.delete], Source={x:Static app:Loc.Instance}}" Command="{Binding DeleteProfileCommand}" VerticalAlignment="Center"
+                                        ToolTip="{Binding [profile.delete.tip], Source={x:Static app:Loc.Instance}}" />
                             </WrapPanel>
 
                             <!-- "Did it work?" answer -->

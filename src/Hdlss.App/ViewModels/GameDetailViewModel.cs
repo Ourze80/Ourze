@@ -159,6 +159,20 @@ public sealed partial class GameDetailViewModel : ObservableObject
         {
             var host = Main.Host;
             Chips.Add(Game.StoreLabel);
+            if (Game.MissingReason != null)
+            {
+                // Manual game whose exe is gone: no planning, no actions; only «Elimina profilo» makes sense.
+                ExeText = Game.Root;
+                Context = null;
+                SummaryComponents = SummaryWarnings = SummaryNr = SummaryNrTip = "";
+                TabComponents.Clear(); CompatIssues.Clear(); Legacy.Clear(); PlanSteps.Clear(); Warnings.Clear();
+                Foreign.Clear(); UnknownInjectors.Clear();
+                OnPropertyChanged(nameof(HasLegacy)); OnPropertyChanged(nameof(HasPlanSteps));
+                OnPropertyChanged(nameof(HasForeign)); OnPropertyChanged(nameof(HasUnknown));
+                SetCard(Loc.T("gd.missing"), Game.MissingReason, "Warn", PrimaryAction.None);
+                Item.Summary = GameSummary.Compute(Game, host.Services);
+                return;
+            }
             if (Game.ProtectedReason != null)
             {
                 ExeText = Game.Root;
@@ -752,6 +766,7 @@ public sealed partial class GameDetailViewModel : ObservableObject
     [RelayCommand]
     private async Task EditExeAsync()
     {
+        if (Game.MissingReason != null) { Dialogs.Error(Game.MissingReason); return; }
         if (Dialogs.EditExecutable(Main.Host, Game))
         {
             Game.Exe = "";
@@ -769,6 +784,7 @@ public sealed partial class GameDetailViewModel : ObservableObject
     [RelayCommand]
     private void Launch()
     {
+        if (Game.MissingReason != null) { Dialogs.Error(Game.MissingReason); return; }
         try
         {
             if (Context != null) GameLauncher.Launch(Context);
@@ -784,6 +800,50 @@ public sealed partial class GameDetailViewModel : ObservableObject
     {
         var folder = Context?.Folder ?? Game.Root;
         if (Directory.Exists(folder)) Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true });
+    }
+
+    /// <summary>
+    /// «Elimina profilo»: takes the game off HDLSS5's list (the game stays on the PC). With mods installed the
+    /// user picks: remove them first (stops at the first failure, profile kept) or leave them in the game.
+    /// </summary>
+    [RelayCommand]
+    private async Task DeleteProfileAsync()
+    {
+        if (Main.Busy) return;
+        var ctx = Context;
+        try { ctx?.Refresh(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or HdlssException)
+        {
+            // Folder gone or drive unplugged: nothing can be removed there, but the profile can still go.
+            Main.Host.Log.Warn($"Elimina profilo {Game.Name}: stato non leggibile", ex);
+            ctx = null;
+        }
+        var mods = ctx == null ? 0 : ProfileRemoval.InstalledCount(ctx);
+        var message = Loc.T(Game.Store == GameStore.Manual ? "profile.delete.body.manual" : "profile.delete.body.store");
+        string[] options = [];
+        if (mods > 0)
+        {
+            message += "\n\n" + Loc.F(mods == 1 ? "profile.delete.mods.one" : "profile.delete.mods.many", mods);
+            options = [Loc.T("profile.delete.removeMods"), Loc.T("profile.delete.keepMods")];
+        }
+        var choice = Dialogs.ChooseOption(Loc.F("profile.delete.title", Game.Name), message, Loc.T("profile.delete.go"), options);
+        if (choice == null) return;
+        var removeMods = mods > 0 && choice == 0;
+        var modsLeft = false;
+        var before = Main.Host.Settings.Clone();   // to roll back if saving the deletion fails
+        var done = await Main.RunAsync(Loc.T(removeMods ? "profile.delete.op" : "profile.delete"), async (progress, cancel) =>
+            modsLeft = await ProfileRemoval.DeleteProfileAsync(Main.Host.Settings, Main.Host.Components, Game, ctx, removeMods, async (c, id, token) =>
+            {
+                var plan = await RemovalFlow.PlanAsync(Main.Host, c, id, token);
+                if (Advanced && !Dialogs.ConfirmPlan(plan)) throw new OperationCanceledException();
+                return plan;
+            }, progress, cancel));
+        if (!done)
+        {
+            await ReloadAsync();   // a removal failed or was cancelled: show what is still installed; the profile stays
+            return;
+        }
+        await Main.ProfileDeletedAsync(Game, modsLeft, before);
     }
 
     [RelayCommand]

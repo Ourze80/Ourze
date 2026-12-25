@@ -12,6 +12,7 @@ public sealed record GameSummary(GameBadge Badge, string Text, string? Tip = nul
 
     public static GameSummary Compute(Game game, Services services)
     {
+        if (game.MissingReason != null) return new(GameBadge.NoExe, Tx.Get("sum.missing"));
         if (game.ProtectedReason != null) return new(GameBadge.Protected, Tx.Get("sum.protected"));
         if (!game.HasExe) return new(GameBadge.NoExe, Tx.Get("sum.noExe"));
         var folder = game.Folder;
