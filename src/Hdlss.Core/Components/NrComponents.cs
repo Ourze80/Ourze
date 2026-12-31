@@ -232,11 +232,23 @@ public sealed class RenoDxNrComponent : ComponentBase
         return NrAddonInfo.Identify(file) ?? VariantLabel(hash);
     }
 
-    /// <summary>The NR add-on in the folder: RenoDX-named, or any DLSS5 NR build whatever its name.</summary>
-    private static string? FindAddon(GameContext ctx) =>
-        ctx.Scan.Addons.FirstOrDefault(a => Path.GetFileName(a).StartsWith("renodx-dlss", StringComparison.OrdinalIgnoreCase))
-        ?? ctx.Scan.Addons.FirstOrDefault(ctx.Scan.IsNrAddon)
-        ?? ctx.Scan.Addons.FirstOrDefault(GitcUplift.IsAddon);
+    /// <summary>The NR add-on in the folder: RenoDX-named, GITC Uplift, or any DLSS5 NR build whatever its name.</summary>
+    private static string? FindAddon(GameContext ctx) => Pick(ctx, ctx.Scan.Addons.Where(a =>
+        Path.GetFileName(a).StartsWith("renodx-dlss", StringComparison.OrdinalIgnoreCase) || GitcUplift.IsAddon(a) || ctx.Scan.IsNrAddon(a)));
+
+    /// <summary>
+    /// With several add-ons (an old leftover next to the new one): the one this component installed, else the
+    /// highest version (a DLSS5 NR build before an older RenoDX one). <c>NrConflicts</c> offers to remove the rest.
+    /// </summary>
+    private static string? Pick(GameContext ctx, IEnumerable<string> addons) => addons
+        .OrderByDescending(a => ctx.State.OwnerOf(a) == ComponentId)
+        .ThenByDescending(ctx.Scan.IsNrAddon)
+        .ThenBy(GitcUplift.IsAddon)   // another product, numbered on its own: versions are compared within one product only
+        .ThenByDescending(a => VersionOf(PathGuard.Resolve(ctx.Folder, a)))
+        .ThenBy(a => a, StringComparer.OrdinalIgnoreCase)
+        .FirstOrDefault();
+
+    private static Version VersionOf(string file) => NrAddonInfo.Read(file) ?? PeFile.FileVersion(file) ?? new Version(0, 0);
 
     protected override ComponentStatus? DetectExternal(GameContext ctx)
     {
@@ -307,7 +319,7 @@ public sealed class RenoDxNrComponent : ComponentBase
     /// <summary>"Lecram 12.9.9 · model" when the NR add-on in the folder is a DLSS5 NR build, otherwise null.</summary>
     public static string? Present12(GameContext ctx)
     {
-        var addon = ctx.Scan.Addons.FirstOrDefault(ctx.Scan.IsNrAddon);
+        var addon = Pick(ctx, ctx.Scan.Addons.Where(ctx.Scan.IsNrAddon));
         if (addon == null || NrAddonInfo.Identify(PathGuard.Resolve(ctx.Folder, addon)) is not { } label) return null;
         var model = PathGuard.Resolve(ctx.Folder, "nvngx_dlssnr.dll");
         return File.Exists(model) && NrModels.Identify(model) is { } known ? $"{label} · {known.Label}" : label;

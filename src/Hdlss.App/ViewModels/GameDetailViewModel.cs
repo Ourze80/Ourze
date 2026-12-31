@@ -107,6 +107,7 @@ public sealed partial class GameDetailViewModel : ObservableObject
             Main.Host.Services.Covers.ClearCustom(Game);
             Item.RefreshCover();
             RefreshHero();
+            _ = Main.ResearchCoverAsync(Game);   // the game may have been renamed while it had a chosen cover
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -800,6 +801,26 @@ public sealed partial class GameDetailViewModel : ObservableObject
     {
         var folder = Context?.Folder ?? Game.Root;
         if (Directory.Exists(folder)) Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true });
+    }
+
+    /// <summary>«Rinomina»: the name shown in HDLSS5 only; the game's files and folders are not touched.</summary>
+    [RelayCommand]
+    private void Rename()
+    {
+        if (Main.Busy) return;
+        var input = Dialogs.Rename(Game.Name);
+        if (input == null) return;
+        var previous = Game.Name;
+        var error = GameProfiles.Rename(Main.Host.Settings, Game, input, Main.Host.SaveSettings);
+        if (error != null)
+        {
+            Dialogs.Error(Loc.F("rename.saveFailed", previous, error.Message));
+            return;
+        }
+        if (Game.Name == previous) return;
+        Main.Host.Log.Info($"Gioco rinominato: {previous} → {Game.Name} ({Game.Id})");
+        OnPropertyChanged(nameof(Name));
+        Main.GameRenamed(Game);
     }
 
     /// <summary>

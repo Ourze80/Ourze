@@ -32,6 +32,13 @@ public static class Dialogs
         return dialog.ShowDialog() == true ? dialog.SelectedOption : null;
     }
 
+    /// <summary>Asks for a game's display name. Null when cancelled; empty means "back to the original".</summary>
+    public static string? Rename(string current)
+    {
+        var dialog = new RenameDialog(current) { Owner = Owner };
+        return dialog.ShowDialog() == true ? dialog.Value : null;
+    }
+
     public static bool ConfirmPlan(ChangePlan plan) =>
         new PlanDialog(plan) { Owner = Owner }.ShowDialog() == true;
 

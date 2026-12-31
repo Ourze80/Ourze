@@ -52,6 +52,7 @@ public sealed class AppHost : IDisposable
         {
             Maintenance.Run(Settings.KeepJournalsPerGame);
             Services.Http.TrimDownloads(Settings.DownloadCacheLimitMb << 20);
+            Services.Http.TrimHttpCache(TimeSpan.FromDays(7));
             Log.Prune(60);
             if (Directory.Exists(Paths.Temp))
                 foreach (var dir in Directory.EnumerateDirectories(Paths.Temp)) Directory.Delete(dir, true);

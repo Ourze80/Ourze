@@ -170,6 +170,18 @@ public sealed class HttpService : IDisposable
         }
     }
 
+    /// <summary>Deletes cached answers not refreshed for a while (every searched title leaves one).</summary>
+    public void TrimHttpCache(TimeSpan maxAge)
+    {
+        if (!Directory.Exists(_paths.HttpCache)) return;
+        var cutoff = DateTime.UtcNow - maxAge;
+        foreach (var f in new DirectoryInfo(_paths.HttpCache).EnumerateFiles().Where(f => f.LastWriteTimeUtc < cutoff))
+        {
+            try { f.Delete(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log.Debug($"Cache HTTP non rimossa: {ex.Message}"); }
+        }
+    }
+
     /// <summary>Least-recently-used trimming of the download cache.</summary>
     public void TrimDownloads(long limitBytes)
     {

@@ -46,6 +46,60 @@ public class NrConflictTests : IDisposable
 
     private static string[] Removed(ChangePlan plan) => plan.Files.Where(f => f.IsDelete).Select(f => f.Path).OrderBy(x => x).ToArray();
 
+    [Fact]
+    public void With_two_NR_addons_the_card_reports_the_newest_not_the_old_leftover()
+    {
+        Old("renodx-dlss5.addon64");           // leftover, listed first and RenoDX-named
+        Nr("dlss5-nr.addon64", "15.6.80");
+
+        Assert.Equal("Lecram 15.6.80", RenoDxNrComponent.Present12(Context()));
+        var card = ComponentCatalog.Get(RenoDxNrComponent.ComponentId).Detect(Context());
+        Assert.Contains("dlss5-nr.addon64", card.Detail);
+        Assert.Contains(Compatibility.Check(Context()), i => i.Fixable && i.Kind == CompatKind.NrAddons);
+        ApplyFix(Context());
+        Assert.False(File.Exists(_f.GameFile("renodx-dlss5.addon64")));
+    }
+
+    [Fact]
+    public void The_addon_HDLSS_installed_is_the_one_reported_else_the_highest_version()
+    {
+        Nr("dlss5-nr-hand.addon64", "15.6.80");
+        Nr("dlss5-nr-older.addon64", "12.0.0");
+        Assert.Equal("Lecram 15.6.80", RenoDxNrComponent.Present12(Context()));
+
+        var source = Path.Combine(_f.Payload, "ours.addon64");
+        Directory.CreateDirectory(_f.Payload);
+        File.WriteAllBytes(source, FakePe.Build("DLSS5 NR", "12.9.9"));
+        Install(RenoDxNrComponent.ComponentId, b => b.AddFile("dlss5-nr.addon64", source));
+        Assert.Equal("Lecram 12.9.9", RenoDxNrComponent.Present12(Context()));
+    }
+
+    [Fact]
+    public void The_owner_is_recognised_in_an_AddonPath_subfolder()
+    {
+        Put("ReShade.ini", "[ADDON]\r\nAddonPath=.\\addons\r\n"u8.ToArray());
+        var source = Path.Combine(_f.Payload, "ours.addon64");
+        Directory.CreateDirectory(_f.Payload);
+        File.WriteAllBytes(source, FakePe.Build("DLSS5 NR", "12.9.9"));
+        Install(RenoDxNrComponent.ComponentId, b => b.AddFile("addons/dlss5-nr.addon64", source));
+        Nr("dlss5-nr-hand.addon64", "15.6.80");
+
+        Assert.Equal("Lecram 12.9.9", RenoDxNrComponent.Present12(Context()));
+    }
+
+    [Fact]
+    public void A_record_pointing_to_a_deleted_file_does_not_hide_the_one_that_is_there()
+    {
+        var source = Path.Combine(_f.Payload, "ours.addon64");
+        Directory.CreateDirectory(_f.Payload);
+        File.WriteAllBytes(source, FakePe.Build("DLSS5 NR", "12.9.9"));
+        Install(RenoDxNrComponent.ComponentId, b => b.AddFile("dlss5-nr.addon64", source));
+        File.Delete(Path.Combine(_f.Game, "dlss5-nr.addon64"));
+        Nr("dlss5-nr-hand.addon64", "15.6.80");
+
+        Assert.Equal("Lecram 15.6.80", RenoDxNrComponent.Present12(Context()));
+    }
+
     private ChangePlan ApplyFix(GameContext ctx)
     {
         var plan = Compatibility.PlanFix(ctx)!;

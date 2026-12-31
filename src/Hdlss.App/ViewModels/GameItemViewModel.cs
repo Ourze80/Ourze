@@ -75,6 +75,13 @@ public sealed partial class GameItemViewModel(Game game, CoverService? covers = 
 
     public bool ShowInitial => Cover == null && (ExeIcon == null);
 
+    /// <summary>The game was renamed: the tile text (and the initial shown without a cover) changes.</summary>
+    public void RefreshName()
+    {
+        OnPropertyChanged(nameof(Name));
+        OnPropertyChanged(nameof(Initial));
+    }
+
     /// <summary>Reloads the tile image after a custom or automatic cover changed.</summary>
     public void RefreshCover()
     {
@@ -171,6 +178,7 @@ internal static class Images
             var image = new BitmapImage();
             image.BeginInit();
             image.CacheOption = BitmapCacheOption.OnLoad;
+            image.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
             image.DecodePixelWidth = decodeWidth;
             image.UriSource = new Uri(path);
             image.EndInit();
