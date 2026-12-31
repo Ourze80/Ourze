@@ -58,6 +58,11 @@ public sealed partial class GameLibrary(AppSettings settings, Log log)
                 if (Missing(entry) is { } missing) games.Add(missing);   // still listed, so its profile can be deleted
             }
         }
+        foreach (var game in games)
+        {
+            game.OriginalName = game.Name;
+            if (settings.CustomNames.TryGetValue(game.Id, out var custom)) game.Name = custom;
+        }
         return games.Where(g => !settings.HiddenGames.Contains(g.Id))
                     .OrderBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
     }
@@ -116,7 +121,13 @@ public sealed partial class GameLibrary(AppSettings settings, Log log)
     {
         if (game.MissingReason != null) return;   // the exe is gone: nothing to resolve
         var profile = settings.Profile(game.Id);
-        if (game.HasExe && game.Store == GameStore.Manual) { ResolveModFolder(game, profile); DetectEngine(game); return; }
+        // A manual game is never guessed: the executable chosen later, else the one it was added with.
+        if (game.Store == GameStore.Manual && (game.AddedExe != null || game.HasExe))
+        {
+            game.Exe = ChosenExe(game, profile) ?? game.AddedExe ?? game.Exe;
+            if (game.HasExe) { ResolveModFolder(game, profile); DetectEngine(game); }
+            return;
+        }
         if (game.ProtectedReason != null) return; // WindowsApps: not readable, nothing to resolve
         Func<string, bool> accept64 = f => PeFile.IsPe64(f) || XboxLibrary.IsDeclaredX64(game, f);
         Func<string, bool> accept = f => PeFile.IsProgram(f) || XboxLibrary.IsDeclaredX64(game, f);
@@ -153,6 +164,22 @@ public sealed partial class GameLibrary(AppSettings settings, Log log)
         }
     }
 
+    /// <summary>The saved executable of a manual game, when it is still there; else null (with a warning).</summary>
+    private static string? ChosenExe(Game game, GameProfile profile)
+    {
+        if (string.IsNullOrEmpty(profile.Target)) return null;
+        string warning;
+        try
+        {
+            var full = PathGuard.Resolve(game.Root, profile.Target);
+            if (File.Exists(full) && PeFile.IsProgram(full)) return full;
+            warning = Tx.Get("game.warn.exeMissing");
+        }
+        catch (UnsafePathException ex) { warning = ex.Message; }
+        if (!game.Warnings.Contains(warning)) game.Warnings.Add(warning);
+        return null;
+    }
+
     /// <summary>
     /// 1.x/early 2.0 workaround: a helper tool (e.g. 8za_v2.exe) picked only because it sits in the
     /// folder the game loads DLLs from. When the real game exe resolves to that same mod folder,
@@ -161,7 +188,7 @@ public sealed partial class GameLibrary(AppSettings settings, Log log)
     /// </summary>
     private void MigrateToolTarget(Game game, GameProfile profile, Func<string, bool> accept64)
     {
-        if (!ExecutableDetector.IsServiceExecutable(game.Exe)) return;
+        if (profile.TargetChosen || !ExecutableDetector.IsServiceExecutable(game.Exe)) return;
         var (pick, _) = ExecutableDetector.PickGame(game.Root, accept64);
         if (pick.Length == 0 || string.Equals(pick, game.Exe, StringComparison.OrdinalIgnoreCase)) return;
         var toolFolder = Path.GetDirectoryName(game.Exe)!;
@@ -256,7 +283,7 @@ public sealed partial class GameLibrary(AppSettings settings, Log log)
         return new Game
         {
             Id = ManualId(path), Name = string.IsNullOrWhiteSpace(name) ? Path.GetFileNameWithoutExtension(path) : name,
-            Root = ManualRoot(path), Exe = path, Store = GameStore.Manual,
+            Root = ManualRoot(path), Exe = path, AddedExe = path, Store = GameStore.Manual,
             ProtectedReason = path.Contains(@"\WindowsApps\", StringComparison.OrdinalIgnoreCase) ? Tx.Get("game.windowsApps") : null,
         };
     }

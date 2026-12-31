@@ -30,6 +30,8 @@ public sealed class AppSettings
     /// <summary>Name and folder of the games in <see cref="HiddenGames"/> (filled by «Elimina profilo»).</summary>
     public List<HiddenGameEntry> HiddenGameInfo { get; set; } = [];
     public Dictionary<string, GameProfile> Profiles { get; set; } = [];
+    /// <summary>Game id → display name chosen with «Rinomina». Only what HDLSS5 shows: files and ids are untouched.</summary>
+    public Dictionary<string, string> CustomNames { get; set; } = [];
     /// <summary>Folder of an HDLSS5 1.x installation (contains <c>data</c> and <c>nr-packages</c>).</summary>
     public string? LegacyAppDir { get; set; }
     public string? LastGameId { get; set; }
@@ -64,6 +66,7 @@ public sealed class AppSettings
         HiddenGameInfo = HiddenGameInfo?.Where(x => x != null).ToList() ?? [];
         foreach (var h in HiddenGameInfo) { h.Id ??= ""; h.Name ??= ""; h.Root ??= ""; h.Exe ??= ""; }
         Profiles = Profiles == null ? [] : Profiles.Where(p => p.Value != null).ToDictionary(p => p.Key, p => p.Value);
+        CustomNames = CustomNames?.Where(p => !string.IsNullOrWhiteSpace(p.Value)).ToDictionary(p => p.Key, p => p.Value) ?? [];
         Language ??= "it";
         return this;
     }

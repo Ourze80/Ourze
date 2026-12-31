@@ -281,14 +281,14 @@ public sealed partial class ComponentViewModel : ObservableObject
                 IsDowngrade = VersionCompare.IsDowngrade(check.Present, check.Latest);
                 VersionsText = $"{VersionCompare.Display(check.Present)} → {check.Latest}";
                 State = UpdateState.UpdateAvailable;
-                StatusText = Loc.F("comp.st.available", source, check.Present, check.Latest);
+                StatusText = Loc.F(IsDowngrade ? "comp.st.downgrade" : "comp.st.available", source, check.Present, check.Latest);
                 StatusBrushKey = "Warn";
                 break;
             default:
                 IsDowngrade = VersionCompare.IsDowngrade(check.Present, check.Latest);
                 VersionsText = $"{VersionCompare.Display(check.Present)} → {check.Latest}";
                 State = UpdateState.UpdateAvailable;
-                StatusText = Loc.F("comp.st.unknownVer", check.Present, check.Latest);
+                StatusText = IsDowngrade ? Loc.F("comp.st.downgrade", "", check.Present, check.Latest) : Loc.F("comp.st.unknownVer", check.Present, check.Latest);
                 StatusBrushKey = "Warn";
                 break;
         }

@@ -24,10 +24,12 @@ public partial class ExeDialog : Window
         Func<string, bool> accept64 = f => PeFile.IsPe64(f) || XboxLibrary.IsDeclaredX64(game, f);
         var found = ExecutableDetector.Candidates(game.Root, accept: f => PeFile.IsProgram(f) || accept64(f));
         var (pick, _) = ExecutableDetector.PickGame(game.Root, accept64);
-        _recommended = pick.Length > 0 ? PathGuard.RelativeTo(game.Root, pick) : null;
+        // A manual game is what the user added: no "recommended" guess over it.
+        _recommended = game.Store != GameStore.Manual && pick.Length > 0 ? PathGuard.RelativeTo(game.Root, pick) : null;
 
         foreach (var f in found) Add(PathGuard.RelativeTo(game.Root, f));
-        var current = game.HasExe ? PathGuard.RelativeTo(game.Root, game.Exe) : null;
+        var exe = game.HasExe ? game.Exe : game.AddedExe;
+        var current = exe != null ? PathGuard.RelativeTo(game.Root, exe) : null;
         if (current != null) Add(current);
         // Recommended first, then the rest by size (the game is almost always the biggest).
         var sizes = _choices.ToDictionary(c => c, c => Size(c.Rel));
@@ -47,7 +49,6 @@ public partial class ExeDialog : Window
         ApiAuto.Content = $"{Loc.T("exe.auto")} ({(detected == GraphicsApi.Unknown ? Loc.T("exe.notRecognized") : detected.Label())})";
         var chosen = host.Settings.Profile(game.Id).ApiOverride;
         (chosen switch { GraphicsApi.DX9 => ApiDx9, GraphicsApi.DX10 => ApiDx10, GraphicsApi.OpenGL => ApiOpenGl, GraphicsApi.DX11 => ApiDx11, GraphicsApi.DX12 => ApiDx12, GraphicsApi.Vulkan => ApiVulkan, _ => ApiAuto }).IsChecked = true;
-        if (game.Store == GameStore.Manual) Targets.IsEnabled = false;
         ConfigFolder.Text = host.Settings.Profile(game.Id).ConfigFolder ?? host.Library.UnrealConfigFolder(game) ?? "";
     }
 
@@ -135,13 +136,10 @@ public partial class ExeDialog : Window
         try
         {
             var profile = _host.Settings.Profile(_game.Id);
-            if (_game.Store != GameStore.Manual)
-            {
-                if (Targets.SelectedItem is not ExeChoice choice) throw new HdlssException(Loc.T("exe.err.choose"));
-                var full = PathGuard.Resolve(_game.Root, choice.Rel);
-                if (!File.Exists(full) || (!PeFile.IsProgram(full) && !XboxLibrary.IsDeclaredX64(_game, full))) throw new HdlssException(Loc.T("exe.err.invalid"));
-                profile.Target = choice.Rel;
-            }
+            if (Targets.SelectedItem is not ExeChoice choice) throw new HdlssException(Loc.T("exe.err.choose"));
+            var full = PathGuard.Resolve(_game.Root, choice.Rel);
+            if (!File.Exists(full) || (!PeFile.IsProgram(full) && !XboxLibrary.IsDeclaredX64(_game, full))) throw new HdlssException(Loc.T("exe.err.invalid"));
+            GameProfiles.ChooseExecutable(_host.Settings, _game.Id, choice.Rel);
             if (ModAuto.IsChecked == true) profile.ModFolder = null;
             else
             {

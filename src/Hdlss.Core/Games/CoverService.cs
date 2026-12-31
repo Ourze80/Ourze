@@ -13,18 +13,21 @@ namespace Hdlss.Core.Games;
 
 /// <summary>
 /// Game covers. Priority: custom cover chosen by the user, the store's own artwork
-/// (<see cref="Game.Cover"/>), the automatic cover found on the Steam store, else nothing (the UI shows the exe icon).
+/// (<see cref="Game.Cover"/>), the automatic cover found in an online store (<see cref="CoverSources"/>), else nothing
+/// (the UI shows the exe icon).
 /// Files live in the data folder (<see cref="AppPaths.Covers"/>); nothing is ever written to a game folder.
 /// </summary>
 public sealed class CoverService
 {
     internal const long MaxImageBytes = 5L << 20;
     internal static readonly TimeSpan NegativeTtl = TimeSpan.FromDays(7);
+    private static readonly TimeSpan SearchTimeout = TimeSpan.FromSeconds(20);
 
     private readonly AppPaths _paths;
     private readonly HttpService _http;
     private readonly Log _log;
     private readonly object _gate = new();
+    private readonly SemaphoreSlim _resolving = new(1, 1);   // one search at a time: a rename waits for the background one
 
     public CoverService(AppPaths paths, HttpService http, Log log)
     {
@@ -132,6 +135,15 @@ public sealed class CoverService
         }
     }
 
+    private void DeleteAutoFiles(string prefix, Game game)
+    {
+        lock (_gate)
+        {
+            if (!Directory.Exists(_paths.Covers)) return;
+            foreach (var f in Directory.EnumerateFiles(_paths.Covers, prefix + SafeId(game.Id) + ".*")) File.Delete(f);
+        }
+    }
+
     private string Store(string prefix, Game game, byte[] bytes, string ext)
     {
         lock (_gate)
@@ -166,7 +178,18 @@ public sealed class CoverService
     // ---- automatic cover ----
 
     private sealed class Apps { public Dictionary<string, AppEntry> Items { get; set; } = []; }
-    private sealed class AppEntry { public int AppId { get; set; } public bool HeroTried { get; set; } }
+    /// <summary>Where the automatic cover came from. Entries written before the other stores only have <see cref="AppId"/> (Steam).</summary>
+    private sealed class AppEntry
+    {
+        public int AppId { get; set; }
+        public string? Source { get; set; }
+        public string? Id { get; set; }
+        /// <summary>The search name that found the cover.</summary>
+        public string? Name { get; set; }
+        public string? HeroUrl { get; set; }
+        public bool HeroTried { get; set; }
+        public bool Stale { get; set; }
+    }
 
     private string AppsFile => Path.Combine(_paths.Covers, "apps.json");
 
@@ -231,45 +254,103 @@ public sealed class CoverService
         }
     }
 
+    // ---- renamed games ----
+
     /// <summary>
-    /// Looks the cover up on the Steam store, honouring the caches. Never throws: network trouble returns null
+    /// The game's name changed: its automatic cover must be searched again, even after an earlier match or "not
+    /// found". The old images stay until a new match is downloaded; the mark survives a restart (e.g. offline).
+    /// </summary>
+    public void InvalidateSearch(Game game)
+    {
+        lock (_gate)
+        {
+            var misses = LoadMisses();
+            if (misses.Items.Remove(game.Id)) SaveMisses(misses);
+            var entry = LoadApp(game) ?? new AppEntry();
+            entry.Stale = true;
+            SaveApp(game, entry);
+        }
+    }
+
+    /// <summary>True while the search asked by <see cref="InvalidateSearch"/> has not been answered.</summary>
+    public bool NeedsSearch(Game game) => LoadApp(game) is { Stale: true };
+
+    /// <summary>Searches again after a rename. Same rules as <see cref="ResolveAsync"/>: never throws, user covers are kept.</summary>
+    public async Task<string?> ResearchAsync(Game game, CancellationToken cancel)
+    {
+        InvalidateSearch(game);
+        return await LockedAsync(game, again: true, cancel);
+    }
+
+    private void Settle(Game game)
+    {
+        if (LoadApp(game) is not { Stale: true } entry) return;
+        entry.Stale = false;
+        SaveApp(game, entry);
+    }
+
+    private async Task<string?> LockedAsync(Game game, bool again, CancellationToken cancel)
+    {
+        try { await _resolving.WaitAsync(cancel); }
+        catch (OperationCanceledException) { return null; }
+        try
+        {
+            if (again) InvalidateSearch(game);   // the search just finished may have been made with the old name
+            return await SearchCoverAsync(game, cancel);
+        }
+        finally { _resolving.Release(); }
+    }
+
+    /// <summary>
+    /// Looks the cover up in the online stores, honouring the caches. Never throws: network trouble returns null
     /// and is retried at the next start. No-op (returns <see cref="Current"/>) when custom or store art exists.
     /// </summary>
-    public async Task<string?> ResolveAsync(Game game, CancellationToken cancel)
+    public Task<string?> ResolveAsync(Game game, CancellationToken cancel) => LockedAsync(game, again: false, cancel);
+
+    private async Task<string?> SearchCoverAsync(Game game, CancellationToken cancel)
     {
         try
         {
-            if (CustomFile(game) != null || StoreArt(game) != null) return Current(game);
+            if (CustomFile(game) != null || StoreArt(game) != null)
+            {
+                Settle(game);   // no automatic cover is shown: «Copertina automatica» searches again anyway
+                return Current(game);
+            }
             var existing = AutoFile(game);
-            if (existing != null)
+            var stale = NeedsSearch(game);
+            if (existing != null && !stale)
             {
                 await EnsureHeroAsync(game, cancel);
                 return existing;
             }
 
             var names = CoverMatcher.Candidates(game, ProductName(game.Exe));
-            if (names.Count == 0) return null;
             var key = string.Join("|", names);
-            if (IsNegativeCached(game, key, DateTime.Now)) return null;
+            if (names.Count == 0 || IsNegativeCached(game, key, DateTime.Now)) return Unmatched(game, existing, names);
 
-            foreach (var name in names)
+            var (match, unsure) = await FindAsync(game, names, cancel);
+            if (match != null)
             {
-                cancel.ThrowIfCancellationRequested();
-                var appId = await SearchAsync(name, cancel);
-                if (appId == null) continue;
                 // Matched but no usable image: don't cache a miss, try again next start.
-                var cover = await DownloadCoverAsync(game, appId.Value, cancel);
+                var cover = await DownloadCoverAsync(game, match, cancel);
                 if (cover != null)
                 {
-                    SaveApp(game, new AppEntry { AppId = appId.Value });
+                    _log.Debug($"Copertina scelta: {match.Source} {match.Id} «{match.Name}»");
+                    if (stale) DeleteAutoFiles("auto-hero-", game);   // the banner of the previous name
+                    SaveApp(game, new AppEntry
+                    {
+                        Source = match.Source, Id = match.Id, Name = match.Name, HeroUrl = match.Hero,
+                        AppId = match.Source == CoverSources.Steam && int.TryParse(match.Id, out var appId) ? appId : 0,
+                    });
                     await EnsureHeroAsync(game, cancel);
                 }
-                return cover;
+                return cover ?? existing;
             }
+            if (unsure) return existing;   // a store could not be reached: not a "not found"
 
             RememberMiss(game, key, DateTime.Now);
             _log.Debug($"Copertina: nessuna corrispondenza per {game.Name}");
-            return null;
+            return Unmatched(game, existing, names);
         }
         catch (OperationCanceledException)
         {
@@ -282,7 +363,56 @@ public sealed class CoverService
         }
     }
 
-    /// <summary>Downloads library_hero.jpg once per game (a missing hero is fine). Re-searches the app only if its id was not stored.</summary>
+    /// <summary>
+    /// Nothing found: the cover stays, unless it was found with a name the game no longer has (renamed and back):
+    /// then it goes, and the exe icon is shown.
+    /// </summary>
+    private string? Unmatched(Game game, string? existing, List<string> names)
+    {
+        var entry = LoadApp(game);
+        if (existing != null && entry is { Stale: true, Name: { } found }
+            && !names.Any(n => CoverMatcher.Normalize(n) == CoverMatcher.Normalize(found)))
+        {
+            DeleteAutoFiles("auto-", game);
+            DeleteAutoFiles("auto-hero-", game);
+            SaveApp(game, new AppEntry());
+            return null;
+        }
+        Settle(game);
+        return existing;
+    }
+
+    /// <summary>
+    /// Every name in every store, names first (the custom one wins over any fallback). A store that fails is not
+    /// asked again in this search. Unsure = it could not be reached (as opposed to refusing or answering nonsense).
+    /// </summary>
+    private async Task<(CoverMatch? Match, bool Unsure)> FindAsync(Game game, List<string> names, CancellationToken cancel)
+    {
+        var unsure = false;
+        var failed = new HashSet<string>();
+        foreach (var name in names)
+            foreach (var source in CoverSources.Order(game.Store))
+            {
+                cancel.ThrowIfCancellationRequested();
+                if (failed.Contains(source)) continue;
+                try
+                {
+                    using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+                    limit.CancelAfter(SearchTimeout);
+                    if (await CoverSources.FindAsync(_http, source, name, limit.Token) is { } match) return (match, unsure);
+                }
+                catch (Exception ex) when (!cancel.IsCancellationRequested)
+                {
+                    failed.Add(source);
+                    unsure |= ex is OperationCanceledException or IOException
+                              || ex is HttpRequestException http && (http.StatusCode == null || (int)http.StatusCode >= 500 || (int)http.StatusCode == 429);
+                    _log.Debug($"Copertine: {source} saltato: {ex.Message}");
+                }
+            }
+        return (null, unsure);
+    }
+
+    /// <summary>Downloads the wide banner once per game (a missing hero is fine). Re-searches the app only if its id was not stored.</summary>
     private async Task EnsureHeroAsync(Game game, CancellationToken cancel)
     {
         try
@@ -290,17 +420,23 @@ public sealed class CoverService
             if (FindFile("auto-hero-" + SafeId(game.Id) + ".*") != null) return;
             var entry = LoadApp(game);
             if (entry is { HeroTried: true }) return;
-            if (entry == null)
+            if (entry == null || (entry.AppId == 0 && entry.Id == null))
             {
-                int? appId = null;
-                foreach (var name in CoverMatcher.Candidates(game, ProductName(game.Exe)))
-                    if ((appId = await SearchAsync(name, cancel)) != null) break;
-                if (appId == null) return;
-                entry = new AppEntry { AppId = appId.Value };
+                var names = CoverMatcher.Candidates(game, ProductName(game.Exe));
+                var (match, _) = await FindAsync(game, names, cancel);
+                if (match == null) return;
+                entry = new AppEntry
+                {
+                    Source = match.Source, Id = match.Id, Name = match.Name, HeroUrl = match.Hero,
+                    AppId = match.Source == CoverSources.Steam && int.TryParse(match.Id, out var appId) ? appId : 0,
+                };
             }
-            var image = await DownloadImageAsync($"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{entry.AppId}/library_hero.jpg",
-                $"{entry.AppId}-library_hero.jpg", cancel);
-            if (image != null) Store("auto-hero-", game, image.Value.data, image.Value.ext);
+            var url = entry.HeroUrl ?? (entry.AppId > 0 ? CoverSources.SteamHero(entry.AppId) : null);
+            if (url != null)
+            {
+                var image = await DownloadImageAsync(url, $"{entry.Source ?? CoverSources.Steam}-{SafeId(entry.Id ?? entry.AppId.ToString())}-hero", cancel);
+                if (image != null) Store("auto-hero-", game, image.Value.data, image.Value.ext);
+            }
             entry.HeroTried = true;
             SaveApp(game, entry);
         }
@@ -341,37 +477,15 @@ public sealed class CoverService
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
     }
 
-    /// <summary>First Steam store result whose title matches <paramref name="name"/> well, else null. Network errors propagate.</summary>
-    private async Task<int?> SearchAsync(string name, CancellationToken cancel)
+    private async Task<string?> DownloadCoverAsync(Game game, CoverMatch match, CancellationToken cancel)
     {
-        var url = "https://store.steampowered.com/api/storesearch/?term=" + Uri.EscapeDataString(name) + "&l=english&cc=US";
-        var json = await _http.GetTextAsync(url, cancel, TimeSpan.FromDays(1));
-        return CoverMatcher.PickApp(json, name);
-    }
-
-    private async Task<string?> DownloadCoverAsync(Game game, int appId, CancellationToken cancel)
-    {
-        var baseUrl = $"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{appId}/";
-        foreach (var file in new[] { "library_600x900.jpg", "header.jpg" })
+        for (int i = 0; i < match.Covers.Length; i++)
         {
             cancel.ThrowIfCancellationRequested();
-            string? downloaded = null;
-            try
-            {
-                downloaded = await _http.DownloadAsync(baseUrl + file, $"{appId}-{file}", null, MaxImageBytes, null, cancel);
-                var bytes = await File.ReadAllBytesAsync(downloaded, cancel);
-                var ext = ImageCheck.Validate(bytes);
-                if (ext == null || bytes.Length > MaxImageBytes) continue;
-                return CustomFile(game) ?? Store("auto-", game, bytes, ext);   // the user may have picked one meanwhile
-            }
-            catch (HdlssException ex)
-            {
-                _log.Debug($"Copertina {file} non scaricata: {ex.Message}");
-            }
-            finally
-            {
-                try { if (downloaded != null) File.Delete(downloaded); } catch (IOException) { }
-            }
+            (byte[] data, string ext)? image;
+            try { image = await DownloadImageAsync(match.Covers[i], $"{match.Source}-{SafeId(match.Id)}-cover{i}", cancel); }
+            catch (HttpRequestException) when (i < match.Covers.Length - 1) { continue; }   // try the next address
+            if (image != null) return CustomFile(game) ?? Store("auto-", game, image.Value.data, image.Value.ext);   // the user may have picked one meanwhile
         }
         return null;
     }
@@ -421,13 +535,17 @@ internal static partial class CoverMatcher
         return n.Length < 3 || Generic.Contains(n) || Generic.Contains(n.Replace(" ", ""));
     }
 
-    /// <summary>Search names in order of trust: exe ProductName, game name, install folder name. Generic ones are skipped.</summary>
+    /// <summary>
+    /// Search names in order of trust: the custom name (the user says what the game is), then exe ProductName,
+    /// original game name, install folder name. Generic ones are skipped.
+    /// </summary>
     public static List<string> Candidates(Game game, string? productName)
     {
         var result = new List<string>();
         var seen = new HashSet<string>();
         var folder = string.IsNullOrEmpty(game.Root) ? null : Path.GetFileName(game.Root.TrimEnd('\\', '/'));
-        foreach (var raw in new[] { productName, game.Name, folder })
+        var custom = game.Name != game.SearchName ? game.Name : null;
+        foreach (var raw in new[] { custom, productName, game.SearchName, folder })
         {
             var clean = Clean(raw);
             if (IsGeneric(clean)) continue;
@@ -473,6 +591,18 @@ internal static partial class CoverMatcher
     }
 
     private static IEnumerable<string> Numbers(string s) => s.Split(' ').Where(w => w.Length > 0 && w.All(char.IsDigit));
+
+    /// <summary>The item with exactly this title (after normalisation), else the first very close one, else default. Every store uses this.</summary>
+    public static T? Pick<T>(IEnumerable<(string Title, T Item)> results, string query) where T : class
+    {
+        T? close = null;
+        foreach (var (title, item) in results)
+        {
+            if (Normalize(title) == Normalize(query)) return item;
+            if (close == null && IsMatch(query, title)) close = item;
+        }
+        return close;
+    }
 
     /// <summary>The app id of an exact title match in a Steam storesearch response, else of the first very close one, else null.</summary>
     public static int? PickApp(string json, string query)

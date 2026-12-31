@@ -45,7 +45,7 @@ public sealed partial class MainViewModel : ObservableObject
         DlssPage = new DlssPageViewModel(this);
         GamesView = CollectionViewSource.GetDefaultView(Games);
         GamesView.Filter = o => o is GameItemViewModel g
-            && (Search.Length == 0 || g.Name.Contains(Search, StringComparison.CurrentCultureIgnoreCase))
+            && (Search.Length == 0 || g.Game.MatchesSearch(Search))
             && Filter switch { LibraryFilter.Active => g.IsActive, LibraryFilter.Attention => g.NeedsAttention, _ => true };
         host.Log.Written += entry =>
         {
@@ -169,7 +169,7 @@ public sealed partial class MainViewModel : ObservableObject
             foreach (var item in Games.ToList())
             {
                 if (cts.IsCancellationRequested) return;
-                if (item.CoverPath != null && Host.Services.Covers.CurrentHero(item.Game) != null) continue;   // auto covers from before may still lack the wide hero
+                if (item.CoverPath != null && Host.Services.Covers.CurrentHero(item.Game) != null && !Host.Services.Covers.NeedsSearch(item.Game)) continue;   // auto covers from before may still lack the wide hero
                 var path = await Host.Services.Covers.ResolveAsync(item.Game, cts.Token);
                 if (path == null || cts.IsCancellationRequested) continue;
                 item.RefreshCover();
@@ -237,6 +237,29 @@ public sealed partial class MainViewModel : ObservableObject
             await OpenGameAsync(Games.FirstOrDefault(g => g.Game.Id == id));
         }
         catch (HdlssException ex) { Dialogs.Error(ex.Message); }
+    }
+
+    /// <summary>After «Rinomina»: tiles show the new name, move to their place in the list and are searchable by it.</summary>
+    public void GameRenamed(Game game)
+    {
+        foreach (var item in Games.Where(g => g.Game.Id == game.Id).ToList())
+        {
+            item.Game.OriginalName = game.OriginalName;
+            item.Game.Name = game.Name;
+            item.RefreshName();
+            var index = Games.Count(o => o != item && StringComparer.CurrentCultureIgnoreCase.Compare(o.Name, item.Name) < 0);
+            Games.Move(Games.IndexOf(item), index);
+        }
+        GamesView.Refresh();
+        _ = ResearchCoverAsync(game);
+    }
+
+    /// <summary>Automatic cover for the current name, in the background; on failure the current one simply stays.</summary>
+    public async Task ResearchCoverAsync(Game game)
+    {
+        await Task.Run(() => Host.Services.Covers.ResearchAsync(game, CancellationToken.None));   // may also remove one
+        foreach (var item in Games.Where(g => g.Game.Id == game.Id)) item.RefreshCover();
+        if (Detail?.Item.Game.Id == game.Id) Detail.RefreshHero();
     }
 
     /// <summary>

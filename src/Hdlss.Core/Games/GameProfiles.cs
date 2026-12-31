@@ -29,6 +29,8 @@ public static class GameProfiles
             });
         }
         if (!modsLeftInGame) settings.Profiles.Remove(game.Id);
+        // A store game keeps its custom name for when it is shown again; a deleted manual game starts over.
+        if (!modsLeftInGame && game.Store == GameStore.Manual) settings.CustomNames.Remove(game.Id);
         if (settings.LastGameId == game.Id) settings.LastGameId = null;
     }
 
@@ -47,6 +49,35 @@ public static class GameProfiles
         }
     }
 
+    public const int MaxNameLength = 80;
+
+    /// <summary>
+    /// «Rinomina»: changes only the name HDLSS5 shows, and saves. Empty input restores the original name.
+    /// When saving fails the old name stays. Returns the error, or null when saved (or nothing to change).
+    /// </summary>
+    public static Exception? Rename(AppSettings settings, Game game, string? input, Action save)
+    {
+        var original = game.OriginalName ?? game.Name;
+        var name = input?.Trim() ?? "";
+        if (name == game.Name) return null;
+        if (name.Length > MaxNameLength)
+        {
+            var length = char.IsHighSurrogate(name[MaxNameLength - 1]) ? MaxNameLength - 1 : MaxNameLength;
+            name = name[..length].TrimEnd();
+        }
+        if (name.Length == 0) name = original;
+        if (name == game.Name) return null;
+
+        var before = settings.Clone();
+        if (name == original) settings.CustomNames.Remove(game.Id);
+        else settings.CustomNames[game.Id] = name;
+        var error = Commit(settings, before, save);
+        if (error != null) return error;
+        game.OriginalName = original;
+        game.Name = name;
+        return null;
+    }
+
     /// <summary>Hidden store games, by name (an id hidden by hand in settings.json is listed by its id).</summary>
     public static List<HiddenGameEntry> Hidden(AppSettings settings) =>
         settings.HiddenGames.Distinct()
@@ -61,8 +92,16 @@ public static class GameProfiles
         return removed;
     }
 
+    /// <summary>The executable the user picked for a game (<paramref name="relative"/> to its root): it beats every guess.</summary>
+    public static void ChooseExecutable(AppSettings settings, string gameId, string relative)
+    {
+        var profile = settings.Profile(gameId);
+        profile.Target = relative;
+        profile.TargetChosen = true;
+    }
+
     /// <summary>
-    /// «+ Aggiungi gioco». The executable of a hidden store game un-hides that game instead of adding a
+    /// «+ Aggiungi gioco»: the picked exe becomes the game's executable. The executable of a hidden store game un-hides that game instead of adding a
     /// duplicate (see <see cref="HiddenOwner"/>); otherwise the exe becomes a manual game (again, if its
     /// profile was deleted before). <paramref name="knownRoots"/> = install folders of the games listed now.
     /// Returns the id of the game to open. Throws <see cref="HdlssException"/> for a file that is not a program.
@@ -74,9 +113,12 @@ public static class GameProfiles
         if (hidden != null)
         {
             Unhide(settings, hidden.Id);
+            if (PathGuard.IsUnder(game.Exe, hidden.Root)) ChooseExecutable(settings, hidden.Id, PathGuard.RelativeTo(hidden.Root, game.Exe));
             return hidden.Id;
         }
         settings.HiddenGames.RemoveAll(id => id == game.Id);
+        // Added again: whatever was chosen for it since, the exe picked now is the one.
+        if (settings.Profiles.TryGetValue(game.Id, out var profile)) (profile.Target, profile.TargetChosen) = (null, false);
         if (!settings.ManualGames.Any(m => SameManual(m, game.Id)))
             settings.ManualGames.Add(new ManualGameEntry { Exe = game.Exe, Name = game.Name });
         return game.Id;

@@ -56,7 +56,7 @@ public sealed partial class RenoDxHdrComponent : ComponentBase, ILocalImport
     public override async Task<string?> UnavailableReasonAsync(GameContext ctx, CancellationToken cancel)
     {
         var markdown = await ctx.Services.Http.GetTextAsync(CatalogUrl, cancel, TimeSpan.FromHours(6));
-        try { Resolve(markdown, ctx.Game.Name); return null; }
+        try { Resolve(markdown, ctx.Game.SearchName); return null; }
         catch (HdlssException ex) { return ex.Message; }
     }
 
@@ -65,7 +65,7 @@ public sealed partial class RenoDxHdrComponent : ComponentBase, ILocalImport
     {
         progress?.Report(new(Tx.Get("hdr.progress.catalog")));
         var markdown = await ctx.Services.Http.GetTextAsync(CatalogUrl, cancel, TimeSpan.FromHours(6));
-        var mod = Resolve(markdown, ctx.Game.Name);
+        var mod = Resolve(markdown, ctx.Game.SearchName);
         var uri = ValidateSource(mod.Url);
         var name = Path.GetFileName(uri.AbsolutePath);
         string url = mod.Url; string? sha = null; DateTime? published = null;
@@ -127,7 +127,7 @@ public sealed partial class RenoDxHdrComponent : ComponentBase, ILocalImport
         try
         {
             var markdown = await ctx.Services.Http.GetTextAsync(CatalogUrl, cancel, TimeSpan.FromHours(6));
-            var uri = ValidateSource(Resolve(markdown, ctx.Game.Name).Url);
+            var uri = ValidateSource(Resolve(markdown, ctx.Game.SearchName).Url);
             if (uri.Host != "github.com") return null;
             var name = Path.GetFileName(uri.AbsolutePath);
             if (onlyName != null && !string.Equals(onlyName, name, StringComparison.OrdinalIgnoreCase)) return null;

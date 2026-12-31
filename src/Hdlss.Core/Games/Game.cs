@@ -22,9 +22,18 @@ public sealed class Game
 {
     public required string Id { get; init; }
     public required string Name { get; set; }
+    /// <summary>The store's (or the exe's) name, kept when <see cref="Name"/> may be a custom one. Null = same as Name.</summary>
+    public string? OriginalName { get; set; }
+    /// <summary>For anything that looks the game up by title (mod catalogues): never the custom name.</summary>
+    public string SearchName => OriginalName ?? Name;
+    /// <summary>Library search box: the shown name or the original one.</summary>
+    public bool MatchesSearch(string text) =>
+        Name.Contains(text, StringComparison.CurrentCultureIgnoreCase) || SearchName.Contains(text, StringComparison.CurrentCultureIgnoreCase);
     public required string Root { get; init; }
     public GameStore Store { get; init; }
     public string Exe { get; set; } = "";
+    /// <summary>Manual games: the executable picked with «+ Aggiungi gioco» (the game's id comes from it).</summary>
+    public string? AddedExe { get; init; }
     public EngineKind Engine { get; set; }
     /// <summary>Unreal project name (folder above Binaries), used to find Saved/Config.</summary>
     public string? Project { get; set; }
@@ -64,6 +73,8 @@ public sealed class Game
 public sealed class GameProfile
 {
     public string? Target { get; set; }               // exe relative to Root
+    /// <summary><see cref="Target"/> was picked by the user: it is never replaced by a guess.</summary>
+    public bool TargetChosen { get; set; }
     /// <summary>Mod folder relative to Root, when the game loads DLLs from somewhere else than the exe folder.</summary>
     public string? ModFolder { get; set; }
     public GraphicsApi? ApiOverride { get; set; }
